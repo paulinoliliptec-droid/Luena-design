@@ -16,12 +16,15 @@ const areas = [
 export default function Painel() {
   const router = useRouter();
   const [email, setEmail] = useState<string | null>(null);
+  const [role, setRole] = useState<string | null | undefined>(undefined); // undefined = a carregar, null = sem perfil
 
   useEffect(() => {
     const sb = supabaseBrowser();
     sb.auth.getUser().then(({ data }) => {
-      if (!data.user) router.replace("/equipa");
-      else setEmail(data.user.email ?? "");
+      if (!data.user) { router.replace("/equipa"); return; }
+      setEmail(data.user.email ?? "");
+      sb.from("staff_profiles").select("role, active").eq("user_id", data.user.id).maybeSingle()
+        .then(({ data: prof }) => setRole(prof && prof.active ? prof.role : null));
     });
     const { data: sub } = sb.auth.onAuthStateChange((_e, session) => {
       if (!session) router.replace("/equipa");
@@ -34,7 +37,9 @@ export default function Painel() {
     router.replace("/equipa");
   }
 
-  if (email === null) return <main className="staff-loading"><p>A carregar…</p></main>;
+  const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
+
+  if (email === null || role === undefined) return <main className="staff-loading"><p>A carregar…</p></main>;
 
   return (
     <div className="staff-app">
@@ -48,8 +53,12 @@ export default function Painel() {
       <main className="staff-main">
         <header className="staff-top">
           <h1>Início</h1>
-          <div className="panel-user"><span>{email}</span><button className="btn btn-sm btn-ghost" onClick={sair}>Sair</button></div>
+          <div className="panel-user"><span>{email}{role ? ` · ${ROLE_LABEL[role] ?? role}` : ""}</span><button className="btn btn-sm btn-ghost" onClick={sair}>Sair</button></div>
         </header>
+        {role === null && (
+          <p className="auth-error" role="alert">A sua conta ainda não tem perfil atribuído. Contacte a administração.</p>
+        )}
+        {role !== null && <>
         <p className="staff-intro">O portal está a ser preparado por fases. As áreas abaixo ficam disponíveis à medida que forem concluídas.</p>
         <div className="staff-grid">
           {areas.map((a) => (
@@ -60,6 +69,7 @@ export default function Painel() {
             </div>
           ))}
         </div>
+        </>}
       </main>
     </div>
   );

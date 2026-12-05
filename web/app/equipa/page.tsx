@@ -36,7 +36,7 @@ export default function EquipaLogin() {
     setError(null);
     if (!email.trim()) { setError("Escreva o seu email para recuperar a palavra-passe."); return; }
     await supabaseBrowser().auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/equipa/painel`,
+      redirectTo: `${window.location.origin}/equipa/definir`,
     });
     setResetSent(true);
   }
