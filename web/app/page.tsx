@@ -3,37 +3,6 @@ const WHATSAPP = "244944692292";
 const wa = (text: string) => `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(text)}`;
 const WA_GERAL = wa("Olá Luena Design! Gostaria de pedir um orçamento.");
 
-const destaques = [
-  {
-    nome: "Camisolas de Natal em sublimação total",
-    preco: "15.000 Kz",
-    escala: "13.000 Kz/un. acima de 10 unidades",
-    tag: "Natal",
-    cor: "orange",
-  },
-  {
-    nome: "T-shirts de criança personalizadas",
-    preco: "13.000 Kz",
-    escala: "11.000 Kz/un. acima de 10 unidades",
-    tag: "Família",
-    cor: "cyan",
-  },
-  {
-    nome: "Camisolas básicas Buk",
-    preco: "3.500 Kz",
-    escala: "Branca · outras cores 4.500 Kz",
-    tag: "Básicos",
-    cor: "navy",
-  },
-  {
-    nome: "Mukua ou Workline",
-    preco: "5.750 Kz",
-    escala: "Ideal para equipas e uniformes",
-    tag: "Empresas",
-    cor: "yellow",
-  },
-];
-
 const servicos = [
   { t: "Impressão e Estampagem", d: "Sublimação total, serigrafia e transfer em camisolas, t-shirts e peças técnicas.", icon: "print" },
   { t: "Brindes Personalizados", d: "Ofertas com a sua marca para eventos, empresas, escolas e igrejas.", icon: "gift" },
@@ -74,13 +43,11 @@ export default function Home() {
             <span>Luena <b>Design</b></span>
           </a>
           <nav className="links" aria-label="Secções">
-            <a href="#destaques">Produtos</a>
             <a href="#servicos">Serviços</a>
             <a href="#como">Como funciona</a>
             <a href="#contacto">Contacto</a>
           </nav>
           <div className="nav-actions">
-            <a className="btn btn-sm btn-ghost" href="/entrar">Entrar</a>
             <a className="btn btn-sm btn-wa" href={WA_GERAL} target="_blank" rel="noopener">
               <Icon name="chat" /> Orçamento
             </a>
@@ -104,7 +71,7 @@ export default function Home() {
                 <a className="btn btn-wa" href={WA_GERAL} target="_blank" rel="noopener">
                   <Icon name="chat" /> Pedir orçamento no WhatsApp
                 </a>
-                <a className="btn btn-ghost" href="#destaques">Ver produtos e preços</a>
+                <a className="btn btn-ghost" href="#servicos">Ver serviços</a>
               </div>
               <ul className="trust">
                 <li><Icon name="check" /> Proposta visual antes de produzir</li>
@@ -113,25 +80,6 @@ export default function Home() {
               </ul>
             </div>
 
-            <div className="hero-art" aria-hidden="true">
-              <div className="blob b1" />
-              <div className="blob b2" />
-              <div className="shirt">
-                <svg viewBox="0 0 240 240">
-                  <defs>
-                    <linearGradient id="sh" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0" stopColor="#26a9e0" />
-                      <stop offset="1" stopColor="#2e3191" />
-                    </linearGradient>
-                  </defs>
-                  <path d="M80 30 L40 50 L20 95 L50 108 L58 90 L58 215 L182 215 L182 90 L190 108 L220 95 L200 50 L160 30 C150 48 130 56 120 56 C110 56 90 48 80 30 Z" fill="url(#sh)" />
-                  <path d="M80 30 C90 48 110 56 120 56 C130 56 150 48 160 30" fill="none" stroke="#fdc90e" strokeWidth="5" />
-                </svg>
-                <img className="shirt-logo" src="/logo-luena.svg" alt="" />
-              </div>
-              <div className="chip chip-a">Sublimação total</div>
-              <div className="chip chip-b">Entrega combinada</div>
-            </div>
           </div>
         </section>
 
@@ -143,28 +91,6 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="destaques" className="section">
-          <div className="wrap">
-            <div className="sec-head">
-              <p className="eyebrow">Destaques</p>
-              <h2>Produtos e preços de referência</h2>
-              <p className="muted">Valores por unidade. O orçamento final depende da personalização e é confirmado pela nossa equipa.</p>
-            </div>
-            <div className="prod-grid">
-              {destaques.map((p) => (
-                <article className={`prod prod-${p.cor}`} key={p.nome}>
-                  <span className="tag">{p.tag}</span>
-                  <h3>{p.nome}</h3>
-                  <p className="price">{p.preco}<small>/un.</small></p>
-                  <p className="scale">{p.escala}</p>
-                  <a className="link-wa" href={wa(`Olá Luena Design! Tenho interesse em: ${p.nome}.`)} target="_blank" rel="noopener">
-                    Pedir este produto →
-                  </a>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
 
         <section id="servicos" className="section alt">
           <div className="wrap">
