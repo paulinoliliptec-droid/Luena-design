@@ -1,6 +1,7 @@
 // Conversas do agente ElevenLabs → CRM (Supabase). Usado pelo webhook pós-conversa e pela sincronização.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formatAlert, sendTelegram, shouldNotify } from "./telegram.ts";
 
 const TOLERANCE_SECS = 30 * 60; // igual ao SDK oficial
 
@@ -140,6 +141,17 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
         customer_id: customerId, conversation_id: convId, kind: c.channel === "email" ? "email" : "whatsapp",
         author_email: "agente", body: `${canal}: ${c.title ?? c.summary?.slice(0, 160) ?? "conversa com o agente"}`,
       });
+    }
+  }
+
+  // Aviso ao administrador (uma só vez por conversa).
+  if (shouldNotify(c)) {
+    const { data: n } = await supa.from("agent_conversations").select("notified_at").eq("id", convId).single();
+    if (n && !n.notified_at) {
+      const portal = `${process.env.PUBLIC_SITE_URL ?? "https://luena-design.vercel.app"}/equipa/painel`;
+      if (await sendTelegram(formatAlert(c, portal))) {
+        await supa.from("agent_conversations").update({ notified_at: new Date().toISOString() }).eq("id", convId).is("notified_at", null);
+      }
     }
   }
 

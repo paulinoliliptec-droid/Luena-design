@@ -54,3 +54,20 @@ test("conversa de email é detectada e o remetente extraído", () => {
 test("payload sem conversation_id é ignorado", () => {
   assert.equal(mapConversation({}), null);
 });
+
+import { formatAlert, shouldNotify } from "./telegram.ts";
+
+test("aviso Telegram: só para pedido confirmado ou consultor, com HTML escapado", () => {
+  const c = mapConversation({
+    conversation_id: "conv_3",
+    metadata: { whatsapp: { whatsapp_user_id: "244939398301" } },
+    transcript: [{ role: "user", message: "Quero falar com alguém" }],
+    analysis: { transcript_summary: "Cliente <b>irritado</b>", data_collection_results: { precisa_humano: { value: true }, motivo_humano: { value: "reclamação" } } },
+  })!;
+  assert.equal(shouldNotify(c), true);
+  const t = formatAlert(c, "https://luena-design.vercel.app/equipa/painel");
+  assert.ok(t.includes("precisa de consultor"));
+  assert.ok(t.includes("&lt;b&gt;irritado&lt;/b&gt;"));
+  assert.ok(t.includes("https://wa.me/244939398301"));
+  assert.equal(shouldNotify({ order_confirmed: false, needs_human: false }), false);
+});
