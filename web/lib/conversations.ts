@@ -145,7 +145,9 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
   }
 
   // Aviso ao administrador (uma só vez por conversa).
-  if (shouldNotify(c)) {
+  // Só conversas recentes (evita uma avalanche de avisos na primeira sincronização).
+  const recent = !c.started_at || Date.now() - new Date(c.started_at).getTime() < 24 * 3600_000;
+  if (recent && shouldNotify(c)) {
     const { data: n } = await supa.from("agent_conversations").select("notified_at").eq("id", convId).single();
     if (n && !n.notified_at) {
       const portal = `${process.env.PUBLIC_SITE_URL ?? "https://luena-design.vercel.app"}/equipa/painel`;

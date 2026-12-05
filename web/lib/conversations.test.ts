@@ -69,5 +69,8 @@ test("aviso Telegram: só para pedido confirmado ou consultor, com HTML escapado
   assert.ok(t.includes("precisa de consultor"));
   assert.ok(t.includes("&lt;b&gt;irritado&lt;/b&gt;"));
   assert.ok(t.includes("https://wa.me/244939398301"));
-  assert.equal(shouldNotify({ order_confirmed: false, needs_human: false }), false);
+  assert.equal(shouldNotify({ transcript: [{ role: "agent", message: "Olá", t: 0 }] }), false);
+  const normal = mapConversation({ conversation_id: "conv_4", transcript: [{ role: "user", message: "Bom dia" }], analysis: {} })!;
+  assert.equal(shouldNotify(normal), true);
+  assert.ok(formatAlert(normal, "https://x").includes("Nova conversa com o agente"));
 });
