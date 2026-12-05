@@ -31,19 +31,23 @@ export function formatAlert(c: MappedConversation, portalUrl: string): string {
 
 export async function sendTelegram(text: string): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chat = process.env.TELEGRAM_ADMIN_CHAT_ID;
-  if (!token || !chat) return false;
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!r.ok) console.error("telegram: HTTP", r.status);
-    return r.ok;
-  } catch {
-    console.error("telegram: sem resposta");
-    return false;
-  }
+  // Vários destinatários separados por vírgula (ex.: "1196366816,123456789").
+  const chats = (process.env.TELEGRAM_ADMIN_CHAT_ID ?? "").split(",").map((s) => s.trim()).filter((s) => /^-?\d+$/.test(s));
+  if (!token || chats.length === 0) return false;
+  const results = await Promise.all(chats.map(async (chat) => {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!r.ok) console.error("telegram: HTTP", r.status);
+      return r.ok;
+    } catch {
+      console.error("telegram: sem resposta");
+      return false;
+    }
+  }));
+  return results.some(Boolean); // conta como avisado se pelo menos um recebeu
 }
