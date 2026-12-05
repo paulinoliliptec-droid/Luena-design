@@ -1,0 +1,182 @@
+// Conversas do agente ElevenLabs → CRM (Supabase). Usado pelo webhook pós-conversa e pela sincronização.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+const TOLERANCE_SECS = 30 * 60; // igual ao SDK oficial
+
+// Cabeçalho "ElevenLabs-Signature: t=<unix>,v0=<hex(HMAC-SHA256(secret, `${t}.${rawBody}`))>"
+export function verifyElevenLabsSignature(rawBody: string, header: string | null, secret: string, nowSecs = Math.floor(Date.now() / 1000)): boolean {
+  if (!header || !secret) return false;
+  const parts = Object.fromEntries(header.split(",").map((p) => {
+    const i = p.indexOf("=");
+    return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
+  }));
+  const t = Number(parts.t);
+  const v0 = parts.v0;
+  if (!Number.isFinite(t) || !v0) return false;
+  if (Math.abs(nowSecs - t) > TOLERANCE_SECS) return false;
+  const expected = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex");
+  const a = Buffer.from(v0);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export interface MappedConversation {
+  el_conversation_id: string;
+  channel: "whatsapp" | "email" | "outro";
+  customer_phone: string | null;
+  customer_email: string | null;
+  customer_name: string | null;
+  started_at: string | null;
+  duration_secs: number | null;
+  title: string | null;
+  summary: string | null;
+  transcript: { role: string; message: string; t: number | null }[];
+  data: Record<string, unknown>;
+  product: string | null;
+  quantity: number | null;
+  deadline: string | null;
+  location: string | null;
+  estimated_value_kz: number | null;
+  order_confirmed: boolean;
+  needs_human: boolean;
+  handoff_reason: string | null;
+}
+
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null);
+const num = (v: unknown) => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(/[^\d.]/g, "")) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+const bool = (v: unknown) => v === true || v === "true";
+
+// Converte o objecto de conversa do ElevenLabs (igual no webhook e na API) para a nossa tabela.
+export function mapConversation(d: any): MappedConversation | null {
+  if (!d || typeof d.conversation_id !== "string") return null;
+  const dc = d.analysis?.data_collection_results ?? {};
+  const val = (k: string) => (dc[k] && typeof dc[k] === "object" ? dc[k].value : dc[k]);
+
+  const transcript = Array.isArray(d.transcript)
+    ? d.transcript
+        .filter((m: any) => typeof m?.message === "string" && m.message.trim())
+        .map((m: any) => ({ role: m.role === "agent" ? "agent" : "user", message: String(m.message).slice(0, 8000), t: typeof m.time_in_call_secs === "number" ? m.time_in_call_secs : null }))
+    : [];
+
+  const firstUser = transcript.find((m: { role: string }) => m.role === "user")?.message ?? "";
+  const isEmail = firstUser.startsWith("[CANAL: EMAIL]");
+  const waId: string | undefined = d.metadata?.whatsapp?.whatsapp_user_id ?? d.metadata?.whatsapp?.recipient?.phone;
+  const channel = waId || d.conversation_initiation_source === "whatsapp" || d.metadata?.conversation_initiation_source === "whatsapp"
+    ? "whatsapp" : isEmail ? "email" : "outro";
+
+  let email: string | null = null;
+  if (isEmail) {
+    const m = /Remetente:.*<([^<>\s]+@[^<>\s]+)>/.exec(firstUser);
+    email = m ? m[1].toLowerCase() : null;
+  }
+  const phone = waId && /^\d{6,15}$/.test(String(waId)) ? `+${waId}` : null;
+  const start = d.metadata?.start_time_unix_secs;
+
+  return {
+    el_conversation_id: d.conversation_id,
+    channel,
+    customer_phone: phone,
+    customer_email: email,
+    customer_name: str(val("nome_cliente")),
+    started_at: typeof start === "number" ? new Date(start * 1000).toISOString() : null,
+    duration_secs: typeof d.metadata?.call_duration_secs === "number" ? d.metadata.call_duration_secs : null,
+    title: str(d.analysis?.call_summary_title),
+    summary: typeof d.analysis?.transcript_summary === "string" ? d.analysis.transcript_summary.slice(0, 4000) : null,
+    transcript,
+    data: Object.fromEntries(Object.entries(dc).map(([k, v]: [string, any]) => [k, v && typeof v === "object" ? v.value ?? null : v])),
+    product: str(val("produto")),
+    quantity: num(val("quantidade")),
+    deadline: str(val("prazo")),
+    location: str(val("localidade")),
+    estimated_value_kz: num(val("valor_estimado_kz")),
+    order_confirmed: bool(val("pedido_confirmado")),
+    needs_human: bool(val("precisa_humano")),
+    handoff_reason: str(val("motivo_humano")),
+  };
+}
+
+// Mostra só o texto do cliente nas conversas por email (o resto é o envelope que enviamos ao agente).
+export function emailCustomerText(message: string): string {
+  const m = /<<<\n([\s\S]*?)\n>>>/.exec(message);
+  return m ? m[1].trim() : message;
+}
+
+// Grava (idempotente) a conversa, liga/cria o cliente, regista actividade e cria negócio se o pedido foi confirmado.
+export async function ingestConversation(supa: SupabaseClient, d: any): Promise<"ok" | "ignored"> {
+  const c = mapConversation(d);
+  if (!c || c.transcript.length === 0) return "ignored";
+
+  // Email: completa o endereço a partir do registo do canal email, se existir.
+  if (c.channel === "email" && !c.customer_email) {
+    const { data: em } = await supa.from("email_messages").select("from_address, reply_to_address")
+      .eq("el_conversation_id", c.el_conversation_id).limit(1).maybeSingle();
+    if (em) c.customer_email = (em.reply_to_address || em.from_address) ?? null;
+  }
+
+  const customerId = await upsertCustomer(supa, c);
+
+  const { data: existing } = await supa.from("agent_conversations").select("id, status").eq("el_conversation_id", c.el_conversation_id).maybeSingle();
+  const row = { ...c, customer_id: customerId };
+  let convId: string;
+  if (existing) {
+    // Não mexe no estado de tratamento definido pela equipa.
+    const { error } = await supa.from("agent_conversations").update(row).eq("id", existing.id);
+    if (error) throw new Error(`conversa: ${error.message}`);
+    convId = existing.id;
+  } else {
+    const { data: ins, error } = await supa.from("agent_conversations").insert(row).select("id").single();
+    if (error) {
+      if (error.code === "23505") return "ok"; // outra entrega em simultâneo
+      throw new Error(`conversa: ${error.message}`);
+    }
+    convId = ins.id;
+    if (customerId) {
+      const canal = c.channel === "whatsapp" ? "WhatsApp" : c.channel === "email" ? "Email" : "Agente";
+      await supa.from("crm_activities").insert({
+        customer_id: customerId, conversation_id: convId, kind: c.channel === "email" ? "email" : "whatsapp",
+        author_email: "agente", body: `${canal}: ${c.title ?? c.summary?.slice(0, 160) ?? "conversa com o agente"}`,
+      });
+    }
+  }
+
+  if (customerId && c.order_confirmed) {
+    const title = [c.quantity ? `${c.quantity}×` : null, c.product ?? "Pedido"].filter(Boolean).join(" ");
+    await supa.from("crm_deals").upsert({
+      customer_id: customerId, conversation_id: convId, title, product: c.product, quantity: c.quantity,
+      value_kz: c.estimated_value_kz, stage: "novo",
+    }, { onConflict: "conversation_id", ignoreDuplicates: true });
+  }
+  return "ok";
+}
+
+async function upsertCustomer(supa: SupabaseClient, c: MappedConversation): Promise<string | null> {
+  if (!c.customer_phone && !c.customer_email) return null;
+  const col = c.customer_phone ? "phone" : "email";
+  const key = (c.customer_phone ?? c.customer_email)!;
+  const now = new Date().toISOString();
+  const { data: found } = await supa.from("crm_customers").select("id, name, location").eq(col, key).maybeSingle();
+  if (found) {
+    await supa.from("crm_customers").update({
+      last_contact_at: c.started_at ?? now,
+      ...(found.name ? {} : c.customer_name ? { name: c.customer_name } : {}),
+      ...(found.location ? {} : c.location ? { location: c.location } : {}),
+    }).eq("id", found.id);
+    return found.id;
+  }
+  const { data: ins, error } = await supa.from("crm_customers").insert({
+    name: c.customer_name, [col]: key, location: c.location,
+    source: c.channel === "outro" ? "manual" : c.channel, last_contact_at: c.started_at ?? now,
+  }).select("id").single();
+  if (error) {
+    if (error.code === "23505") {
+      const { data: again } = await supa.from("crm_customers").select("id").eq(col, key).maybeSingle();
+      return again?.id ?? null;
+    }
+    throw new Error(`cliente: ${error.message}`);
+  }
+  return ins.id;
+}

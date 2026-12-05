@@ -1,0 +1,50 @@
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { ingestConversation } from "@/lib/conversations";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 120;
+
+// Rede de segurança do webhook: importa as conversas terminadas que ainda não estão no CRM.
+// Chamada pelo agendador (Supabase pg_cron) com Authorization: Bearer <CRON_SECRET>.
+function authorized(req: Request): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const got = Buffer.from(req.headers.get("authorization") ?? "");
+  const want = Buffer.from(`Bearer ${secret}`);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+async function handle(req: Request) {
+  if (!authorized(req)) return new Response("Não autorizado", { status: 401 });
+  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, ELEVENLABS_API_KEY: el, ELEVENLABS_AGENT_ID: agent } = process.env;
+  if (!url || !key || !el || !agent) return Response.json({ error: "configuração em falta" }, { status: 503 });
+
+  const supa = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const headers = { "xi-api-key": el };
+  const list = await fetch(`https://api.elevenlabs.io/v1/convai/conversations?agent_id=${encodeURIComponent(agent)}&page_size=30`,
+    { headers, signal: AbortSignal.timeout(20_000) });
+  if (!list.ok) return Response.json({ error: `lista: HTTP ${list.status}` }, { status: 502 });
+  const { conversations = [] } = (await list.json()) as { conversations?: { conversation_id: string; status: string }[] };
+
+  const done = conversations.filter((c) => c.status === "done").map((c) => c.conversation_id);
+  if (done.length === 0) return Response.json({ imported: 0 });
+  const { data: known } = await supa.from("agent_conversations").select("el_conversation_id").in("el_conversation_id", done);
+  const knownSet = new Set((known ?? []).map((k) => k.el_conversation_id));
+
+  let imported = 0;
+  for (const id of done.filter((d) => !knownSet.has(d)).slice(0, 15)) {
+    const r = await fetch(`https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(id)}`, { headers, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) continue;
+    try {
+      if ((await ingestConversation(supa, await r.json())) === "ok") imported++;
+    } catch (e) {
+      console.error("sync: falha", id, e instanceof Error ? e.message : e);
+    }
+  }
+  return Response.json({ imported });
+}
+
+export const GET = handle;
+export const POST = handle;
