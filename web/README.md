@@ -25,3 +25,12 @@ npm test          # testes dos filtros
 npm run typecheck
 npm run build
 ```
+
+## Revisão independente (Muse, 5/12/2026)
+
+28 achados (0 críticos, 5 altos, 11 médios, 12 baixos). Corrigidos 27: retentativas com backoff e recuperação de linhas presas,
+orçamento de tempo por execução, limites por remetente (5/24 h) e global (150/24 h), saneamento do prompt e verificação da
+resposta (links/emails externos bloqueados), filtros de spam e de remetente forjado (DMARC/SPF), deduplicação entre caixas,
+`Reply-To`, `IGNORAR` só na mensagem, timeouts em todas as ligações, limite de 5 MB por email, cursor que nunca recua,
+estado `dry_run` próprio, respostas HTTP sem detalhes internos.
+Pendente (baixo): emails que cheguem durante uma mudança de UIDVALIDITY são saltados pela nova linha de base.

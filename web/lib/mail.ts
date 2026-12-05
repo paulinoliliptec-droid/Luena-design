@@ -5,10 +5,17 @@ import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer";
 import type { AppConfig } from "./env";
 
+export const MAX_MESSAGE_BYTES = 5 * 1024 * 1024; // acima disto não descarregamos (anexos grandes → humano)
+
 export interface FetchedMail {
   uid: number;
-  parsed: ParsedMail;
+  size: number;
+  tooLarge: boolean;
+  parsed: ParsedMail | null; // null quando tooLarge
   headers: Map<string, string>;
+  envelopeFrom?: { name?: string; address?: string };
+  envelopeSubject?: string;
+  envelopeMessageId?: string;
 }
 
 export function imapClient(cfg: AppConfig, user: string, pass: string) {
@@ -18,6 +25,9 @@ export function imapClient(cfg: AppConfig, user: string, pass: string) {
     secure: true,
     auth: { user, pass },
     logger: false,
+    connectionTimeout: 20_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 60_000,
   });
 }
 
@@ -40,16 +50,35 @@ export async function fetchNew(
     }
     if (uidNext - 1 <= state.lastUid) return { uidValidity, baselineUid: null, mails: [] };
 
+    // 1.º passo: só metadados (tamanho + envelope), para não descarregar anexos enormes.
+    const metas: { uid: number; size: number; env: any }[] = [];
+    for await (const m of client.fetch(`${state.lastUid + 1}:*`, { uid: true, size: true, envelope: true }, { uid: true })) {
+      if (m.uid <= state.lastUid) continue; // "n:*" pode devolver o último mesmo se n > max
+      metas.push({ uid: m.uid, size: m.size ?? 0, env: m.envelope });
+    }
+    metas.sort((a, b) => a.uid - b.uid);
+
     const mails: FetchedMail[] = [];
-    for await (const m of client.fetch(`${state.lastUid + 1}:*`, { uid: true, source: true }, { uid: true })) {
-      if (m.uid <= state.lastUid || !m.source) continue; // "n:*" pode devolver o último mesmo se n > max
-      const parsed = await simpleParser(m.source);
+    for (const meta of metas.slice(0, limit)) {
+      const envFrom = meta.env?.from?.[0];
+      const base = {
+        uid: meta.uid,
+        size: meta.size,
+        envelopeFrom: envFrom ? { name: envFrom.name, address: envFrom.address } : undefined,
+        envelopeSubject: meta.env?.subject,
+        envelopeMessageId: meta.env?.messageId,
+      };
+      if (meta.size > MAX_MESSAGE_BYTES) {
+        mails.push({ ...base, tooLarge: true, parsed: null, headers: new Map() });
+        continue;
+      }
+      const msg = await client.fetchOne(String(meta.uid), { source: true }, { uid: true });
+      if (!msg || !msg.source) continue;
+      const parsed = await simpleParser(msg.source);
       const headers = new Map<string, string>();
       for (const [k, v] of parsed.headers) headers.set(k.toLowerCase(), headerToString(v));
-      mails.push({ uid: m.uid, parsed, headers });
-      if (mails.length >= limit) break;
+      mails.push({ ...base, tooLarge: false, parsed, headers });
     }
-    mails.sort((a, b) => a.uid - b.uid);
     return { uidValidity, baselineUid: null, mails };
   } finally {
     lock.release();
@@ -59,6 +88,7 @@ export async function fetchNew(
 function headerToString(v: unknown): string {
   if (v == null) return "";
   if (typeof v === "string") return v;
+  if (Array.isArray(v)) return v.map(headerToString).join(", ");
   if (typeof v === "object" && "value" in (v as any)) {
     const o = v as { value: unknown; params?: Record<string, string> };
     const params = o.params ? Object.entries(o.params).map(([k, p]) => `; ${k}=${p}`).join("") : "";
@@ -78,7 +108,7 @@ export async function sendReply(opts: {
   text: string;
   inReplyTo: string;
   references: string;
-}): Promise<{ messageId: string }> {
+}): Promise<{ messageId: string; sentCopy: boolean }> {
   const mail = {
     from: { name: "Luena Design", address: opts.mailbox },
     to: opts.to,
@@ -96,17 +126,21 @@ export async function sendReply(opts: {
     port: opts.cfg.smtpPort,
     secure: opts.cfg.smtpPort === 465,
     auth: { user: opts.mailbox, pass: opts.password },
+    connectionTimeout: 20_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 45_000,
   });
   await transport.sendMail({ envelope: { from: opts.mailbox, to: [opts.to] }, raw });
 
   // Cópia em "Enviados" para a equipa ver a resposta na própria caixa. Falha aqui não é fatal.
+  let sentCopy = false;
   try {
     const boxes = await opts.imap.list();
     const sent = boxes.find((b) => b.specialUse === "\\Sent")?.path
       ?? boxes.find((b) => /^(inbox\.)?(sent|enviados?)$/i.test(b.path))?.path;
-    if (sent) await opts.imap.append(sent, raw, ["\\Seen"]);
+    if (sent) { await opts.imap.append(sent, raw, ["\\Seen"]); sentCopy = true; }
   } catch {
     /* sem cópia em Enviados; a resposta foi enviada */
   }
-  return { messageId };
+  return { messageId, sentCopy };
 }

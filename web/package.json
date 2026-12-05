@@ -10,7 +10,7 @@
     "test": "node --test --experimental-strip-types lib/*.test.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",

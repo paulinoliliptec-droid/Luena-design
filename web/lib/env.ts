@@ -41,7 +41,7 @@ export function getConfig() {
     mode,
     allowlist,
     mailboxes,
-    maxPerRun: 10,
+    maxPerRun: 5,
   };
 }
 
