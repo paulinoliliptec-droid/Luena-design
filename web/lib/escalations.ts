@@ -118,7 +118,9 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   }
 
   // WhatsApp: consultores registados pelo admin (filtra por secção quando a escalada tem secção).
-  const { data: contacts } = await supa.from("escalation_contacts").select("id, name, phone, department").eq("active", true).eq("notify_whatsapp", true);
+  const { data: contacts } = process.env.WHATSAPP_ESCALATION_TEMPLATE
+    ? await supa.from("escalation_contacts").select("id, name, phone, department").eq("active", true).eq("notify_whatsapp", true)
+    : { data: [] as { id: number; name: string; phone: string; department: string | null }[] };
   const targets = (contacts ?? []).filter((c) => !e.department || !c.department || c.department === e.department);
   const wa: unknown[] = [];
   for (const c of targets) {

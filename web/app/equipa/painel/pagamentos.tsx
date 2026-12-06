@@ -16,7 +16,7 @@ const DEPT: Record<string, string> = { administracao: "Administração", operaco
 const ST: Record<Proof["status"], { l: string; c: string }> = {
   pendente: { l: "Por validar", c: "pill-red" }, validado: { l: "Validado", c: "pill-green" }, rejeitado: { l: "Rejeitado", c: "" },
 };
-const kz = (n: number | null) => (n == null ? "—" : `${Math.round(Number(n)).toLocaleString("pt-PT").replace(/\s/g, ".")} Kz`);
+const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export function Pagamentos({ sb, openCustomer }: { sb: SupabaseClient; openCustomer: (id: string) => void }) {

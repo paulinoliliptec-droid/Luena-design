@@ -1,5 +1,6 @@
 import { staffFromRequest } from "@/lib/staff-auth";
 import { decideProof } from "@/lib/payments";
+import { afterProofValidated } from "@/lib/orders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,5 +17,7 @@ export async function POST(req: Request) {
   const actor = ctx.profile.full_name ?? ctx.user.email ?? "admin";
   const r = await decideProof(ctx.supa, id, b.action === "approve", `${actor} (portal)`, note);
   if (!r.ok) return Response.json({ error: r.reason === "already_decided" ? `Já foi decidido (${r.proof?.status}).` : "Não encontrado." }, { status: 409 });
-  return Response.json({ ok: true, productionNotified: r.productionNotified });
+  if (b.action !== "approve") return Response.json({ ok: true });
+  const a = await afterProofValidated(ctx.supa, r.proof, new URL(req.url).origin, `${actor} (portal)`);
+  return Response.json({ ok: true, productionNotified: a.productionNotified, order: a.order?.code ?? null });
 }

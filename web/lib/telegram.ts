@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MappedConversation } from "./conversations";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const kz = (n: number | null) => (n == null ? "—" : `${Math.round(n).toLocaleString("pt-PT").replace(/\s/g, ".")} Kz`);
+const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
 
 export type AlertKind = "order" | "handoff" | "conversation";
 

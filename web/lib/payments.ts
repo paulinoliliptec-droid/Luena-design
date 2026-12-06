@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const kzFmt = (n: number | null | undefined) =>
-  n == null ? "—" : `${Math.round(Number(n)).toLocaleString("pt-PT").replace(/\s/g, ".")} Kz`;
+  n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`;
 
 export const DEPT_LABEL: Record<string, string> = {
   administracao: "Administração", operacoes: "Operações", brindes: "Brindes",
@@ -24,6 +24,7 @@ export type Proof = {
   reviewed_by: string | null; reviewed_at: string | null; review_note: string | null;
   tg_messages: { chat_id: number; message_id: number }[]; created_at: string;
   dest_iban: string | null; dest_name: string | null; iban_ok: boolean | null; name_ok: boolean | null;
+  delivery_method?: "levantamento" | "domicilio" | null; delivery_address?: string | null;
 };
 
 /** Segredo do webhook Telegram derivado do token do bot (não exige mais uma variável). */
@@ -153,6 +154,7 @@ export type ProofInput = {
   conversationId: string; fileIds: string[]; callerId: string | null; customerName: string | null;
   amount: number | null; reference: string | null; bank: string | null; paidOn: string | null;
   orderSummary: string | null; department: string | null; destIban: string | null; destName: string | null;
+  deliveryMethod?: "levantamento" | "domicilio" | null; deliveryAddress?: string | null;
 };
 
 /** Regista o comprovativo, guarda o ficheiro e avisa quem valida pagamentos. Idempotente por conversa+ficheiros. */
@@ -173,6 +175,7 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
     amount_kz: input.amount, reference: input.reference, bank: input.bank, paid_on: input.paidOn,
     order_summary: input.orderSummary, department: input.department,
     dest_iban: input.destIban, dest_name: input.destName,
+    delivery_method: input.deliveryMethod ?? null, delivery_address: input.deliveryAddress ?? null,
     iban_ok: ibanMatches(input.destIban), name_ok: holderMatches(input.destName),
   }).select("*").single();
   if (error || !row) throw new Error(`payment_proofs: ${error?.message ?? "sem linha"}`);
@@ -246,13 +249,7 @@ export async function decideProof(supa: SupabaseClient, id: number, approve: boo
     if (approve) await supa.from("crm_customers").update({ stage: "ganho" }).eq("id", proof.customer_id);
   }
 
-  let productionNotified = 0;
-  if (approve) {
-    const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
-    const targets = (prod ?? []).filter((r) => !proof.department || !r.department || r.department === proof.department);
-    const text = productionText(proof);
-    const sent = await Promise.all(targets.map((r) => tg("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML" })));
-    productionNotified = sent.filter(Boolean).length;
-  }
+  // A produção e o cliente são avisados por afterProofValidated (lib/orders.ts), chamado pelas rotas.
+  const productionNotified = 0;
   return { ok: true, proof, productionNotified };
 }

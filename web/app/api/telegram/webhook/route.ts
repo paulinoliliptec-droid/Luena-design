@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { serviceClient } from "@/lib/staff-auth";
 import { decideProof, parseCallback, telegramWebhookSecret, tgCall } from "@/lib/payments";
 import { parseEscCallback, updateEscalation } from "@/lib/escalations";
+import { afterProofValidated, parseFee, parseOrderCallback, setDeliveryFee, setOrderStatus } from "@/lib/orders";
+import { kzFmt } from "@/lib/payments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +23,23 @@ export async function POST(req: Request) {
   const supa = serviceClient();
   if (!supa) return new Response("ok"); // responder 200 para o Telegram não insistir
   const u: any = await req.json().catch(() => ({}));
+  const origin = new URL(req.url).origin;
+
+  // Resposta do admin com o valor da taxa de entrega (a mensagem original traz o código LD-XXXXXX).
+  const reply = u?.message?.reply_to_message;
+  if (u?.message?.chat?.type === "private" && reply && typeof u.message.from?.id === "number") {
+    const code = /Definir taxa de entrega — (LD-[A-Z0-9]{6})/.exec(String(reply.text ?? ""))?.[1];
+    if (code) {
+      const chatId = u.message.chat.id;
+      const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_payments").eq("chat_id", u.message.from.id).maybeSingle();
+      if (!who || who.status !== "approved" || !who.notify_payments) { await tgCall("sendMessage", { chat_id: chatId, text: "Sem permissão para definir taxas." }); return new Response("ok"); }
+      const fee = parseFee(u.message.text);
+      if (fee === null) { await tgCall("sendMessage", { chat_id: chatId, text: "Escreva só o valor, por exemplo: 5000" }); return new Response("ok"); }
+      const o = await setDeliveryFee(supa, code, fee, `${who.name ?? "admin"} (Telegram)`);
+      await tgCall("sendMessage", { chat_id: chatId, text: o ? `✅ Taxa de entrega de ${code}: ${kzFmt(fee)}. O cliente vê-a no aviso «pronta» e na página de acompanhamento.` : `Não encontrei a encomenda ${code} com entrega ao domicílio.` });
+      return new Response("ok");
+    }
+  }
 
   // Pedido de acesso: quem escreve ao bot fica pendente até o admin autorizar no portal.
   const chat = u?.message?.chat;
@@ -53,6 +72,24 @@ export async function POST(req: Request) {
       return new Response("ok");
     }
 
+    // Botões das encomendas: Em produção / Pronta (produção ou admin) e Entregue (admin).
+    const ordAction = parseOrderCallback(cq.data);
+    if (ordAction && typeof from?.id === "number") {
+      const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_payments, notify_production").eq("chat_id", from.id).maybeSingle();
+      const allowed = who && who.status === "approved" && (who.notify_payments || (who.notify_production && ordAction.action !== "done"));
+      if (!allowed) { await answer("Sem permissão."); return new Response("ok"); }
+      const status = ordAction.action === "prod" ? "em_producao" : ordAction.action === "ready" ? "pronta" : "entregue";
+      const r = await setOrderStatus(supa, ordAction.id, status, `${who!.name ?? from.first_name ?? "Telegram"} (Telegram)`, origin);
+      await answer(r.ok ? (status === "pronta" ? `${r.order.code}: pronta. Administração avisada.` : `${r.order.code}: ${status === "em_producao" ? "em produção" : "entregue"}.`) : r.reason);
+      if (r.ok && cq.message && status !== "entregue") {
+        const kb = status === "em_producao" ? { inline_keyboard: [[{ text: "📦 Pronta", callback_data: `ord:ready:${ordAction.id}` }]] } : { inline_keyboard: [] };
+        await tgCall("editMessageReplyMarkup", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, reply_markup: kb });
+      } else if (r.ok && cq.message) {
+        await tgCall("editMessageReplyMarkup", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+      }
+      return new Response("ok");
+    }
+
     const parsed = parseCallback(cq.data);
     if (!parsed || typeof from?.id !== "number") { await answer("Acção desconhecida."); return new Response("ok"); }
 
@@ -62,7 +99,10 @@ export async function POST(req: Request) {
 
     const actor = `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`;
     const r = await decideProof(supa, parsed.id, parsed.action === "ok", actor);
-    if (r.ok) await answer(parsed.action === "ok" ? `Validado. Produção avisada (${r.productionNotified}).` : "Comprovativo rejeitado.");
+    if (r.ok && parsed.action === "ok") {
+      const a = await afterProofValidated(supa, r.proof, origin, actor);
+      await answer(a.order ? `Validado. Encomenda ${a.order.code} criada; produção avisada (${a.productionNotified}).` : "Validado.");
+    } else if (r.ok) await answer("Comprovativo rejeitado.");
     else await answer(r.reason === "already_decided" ? `Já foi decidido: ${r.proof?.status} por ${r.proof?.reviewed_by ?? "—"}.` : "Comprovativo não encontrado.");
     return new Response("ok");
   }

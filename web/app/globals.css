@@ -412,3 +412,27 @@ p { margin: 0; }
 .esc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .esc-actions .crm-search { min-width: 180px; flex: 1; }
 .rh-table select { font: inherit; font-size: .85rem; padding: 5px 6px; border: 1px solid #d6d9e6; border-radius: 6px; }
+
+/* Acompanhamento público da encomenda */
+.track { min-height: 100vh; background: var(--soft); padding: 24px 16px 48px; display: grid; justify-items: center; align-content: start; gap: 18px; }
+.track-head { width: 100%; max-width: 620px; display: flex; align-items: center; gap: 14px; }
+.track-head img { background: #fff; border-radius: 12px; padding: 6px; }
+.track-head h1 { font-size: 1.4rem; color: var(--navy-deep); }
+.track-head p { color: var(--muted); font-size: .9rem; }
+.track-card { width: 100%; max-width: 620px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: grid; gap: 14px; }
+.track-code { font-size: 1.05rem; }
+.track-code strong { color: var(--navy); letter-spacing: .04em; }
+.track-summary { color: var(--muted); font-size: .92rem; }
+.track-steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
+.track-steps li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 10px 0; position: relative; color: var(--muted); }
+.track-steps li::before { content: ""; position: absolute; left: 16px; top: 40px; bottom: -10px; width: 2px; background: var(--border); }
+.track-steps li:last-child::before { display: none; }
+.track-steps .dot { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--border); color: var(--muted); font-weight: 700; }
+.track-steps li.done, .track-steps li.now { color: var(--ink); }
+.track-steps li.done .dot { background: var(--wa); color: #fff; }
+.track-steps li.now .dot { background: var(--navy); color: #fff; box-shadow: 0 0 0 4px rgba(46, 49, 145, .15); }
+.track-steps p { font-size: .88rem; margin-top: 2px; }
+.track-steps small { color: var(--muted); }
+.track-delivery { background: var(--soft); border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
+.track-form { display: flex; gap: 8px; }
+.track-form input { flex: 1; font: inherit; padding: 10px 12px; border: 1px solid #cfd3e0; border-radius: 8px; text-transform: uppercase; }

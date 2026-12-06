@@ -73,3 +73,21 @@ test("escaladas: botões e texto do aviso", async () => {
   assert.ok(t.includes("&lt;i&gt;Ana"));
   assert.ok(t.includes("Brindes"));
 });
+
+test("encomendas: código, botões, taxa e textos", async () => {
+  const o = await import("./orders.ts");
+  for (let i = 0; i < 50; i++) assert.match(o.newOrderCode(), /^LD-[A-HJ-NP-Z2-9]{6}$/);
+  assert.deepEqual(o.parseOrderCallback("ord:ready:7"), { action: "ready", id: 7 });
+  assert.equal(o.parseOrderCallback("ord:delete:7"), null);
+  assert.equal(o.parseFee("5000"), 5000);
+  assert.equal(o.parseFee("5.000 Kz"), 5000);
+  assert.equal(o.parseFee("5 000"), 5000);
+  assert.equal(o.parseFee("cinco mil"), null);
+  assert.equal(o.parseFee("-3"), null);
+  assert.ok(o.readyDetails({ delivery_method: "levantamento", delivery_address: null, delivery_fee_kz: null }).includes("Clínica do Exército"));
+  assert.ok(o.readyDetails({ delivery_method: "domicilio", delivery_address: "Talatona", delivery_fee_kz: 5000 }).includes("5.000 Kz"));
+  const link = o.clientWaLink("+244923000000", o.paidMessage({ customer_name: "Ana Silva", code: "LD-ABC234" }, "https://x.app"));
+  assert.ok(link?.startsWith("https://wa.me/244923000000?text="));
+  assert.ok(decodeURIComponent(link!).includes("https://x.app/encomenda/LD-ABC234"));
+  assert.equal(o.clientWaLink("AO.bsuid123", "x"), null);
+});

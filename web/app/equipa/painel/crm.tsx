@@ -22,7 +22,7 @@ export const STAGES: { v: string; l: string }[] = [
   { v: "negociacao", l: "Negociação" }, { v: "ganho", l: "Ganho" }, { v: "perdido", l: "Perdido" },
 ];
 const STATUS: Record<string, string> = { novo: "Por tratar", em_tratamento: "Em tratamento", tratado: "Tratado", arquivado: "Arquivado" };
-const kz = (n: number | null) => (n == null ? "—" : `${Number(n).toLocaleString("pt-PT").replace(/\s/g, ".")} Kz`);
+const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : "—");
 const waLink = (phone: string | null) => (phone ? `https://wa.me/${phone.replace(/\D/g, "")}` : null);
 const customerText = (c: Conv, m: { role: string; message: string }) => {

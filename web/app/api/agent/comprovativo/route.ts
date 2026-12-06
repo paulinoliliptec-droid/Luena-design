@@ -51,6 +51,8 @@ export async function POST(req: Request) {
       department: dept && DEPT_LABEL[dept] ? dept : null,
       destIban: str(b.iban_destino, 60),
       destName: str(b.titular_destino, 120),
+      deliveryMethod: b.entrega === "domicilio" ? "domicilio" : b.entrega === "levantamento" ? "levantamento" : null,
+      deliveryAddress: b.entrega === "domicilio" ? str(b.morada_entrega, 300) : null,
     }, `${new URL(req.url).origin}/equipa/painel`);
     const wrongDest = ibanMatches(b.iban_destino) === false || holderMatches(b.titular_destino) === false;
     return Response.json({

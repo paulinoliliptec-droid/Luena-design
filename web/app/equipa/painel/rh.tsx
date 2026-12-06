@@ -31,7 +31,7 @@ const STATUS: Record<DayStatus, { l: string; c: string }> = {
   futuro: { l: "—", c: "st-future" }, antes_admissao: { l: "—", c: "st-future" },
 };
 const BAR_COLOR: Record<string, string> = { "st-ok": "#1fa855", "st-late": "#f28f3f", "st-abs": "#d92d20", "st-just": "#26a9e0", "st-off": "#b8bdd0", "st-future": "#e3e6f0" };
-const kz = (n: number | null | undefined) => `${Number(n ?? 0).toLocaleString("pt-PT", { maximumFractionDigits: 0 }).replace(/\s/g, ".")} Kz`;
+const kz = (n: number | null | undefined) => `${String(Math.round(Number(n ?? 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`;
 const n0 = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const PROFILE_COLS = "user_id, email, full_name, role, department, active, job_title, phone, shift_start, shift_end, work_days, late_tolerance_min, base_salary_kz, remote_allowed, hired_on";
 
