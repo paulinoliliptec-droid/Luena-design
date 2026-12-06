@@ -23,6 +23,7 @@ export type Proof = {
   order_summary: string | null; department: string | null; status: "pendente" | "validado" | "rejeitado";
   reviewed_by: string | null; reviewed_at: string | null; review_note: string | null;
   tg_messages: { chat_id: number; message_id: number }[]; created_at: string;
+  dest_iban: string | null; dest_name: string | null; iban_ok: boolean | null; name_ok: boolean | null;
 };
 
 /** Segredo do webhook Telegram derivado do token do bot (não exige mais uma variável). */
@@ -49,18 +50,43 @@ export function phoneFromCaller(v: unknown): string | null {
   return d.length >= 9 && d.length <= 15 ? `+${d}` : null;
 }
 
+// Conta oficial da Luena Design (BAI). O comprovativo só é válido se o destino for esta conta.
+export const OFFICIAL_IBAN_DIGITS = "004000006111572710149";
+export const OFFICIAL_HOLDER = "Luena Design";
+
+/** O IBAN/coordenada de destino coincide com a conta oficial? (aceita AO06, espaços e pontos). null = não legível. */
+export function ibanMatches(v: unknown): boolean | null {
+  if (typeof v !== "string") return null;
+  const digits = v.toUpperCase().replace(/^\s*AO\d{2}/, "").replace(/\D/g, "");
+  if (digits.length < 15) return null;
+  return digits.endsWith(OFFICIAL_IBAN_DIGITS) || digits === OFFICIAL_IBAN_DIGITS;
+}
+
+/** O nome do beneficiário é a Luena Design? null = não legível. */
+export function holderMatches(v: unknown): boolean | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const n = v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /luena/.test(n) && /design/.test(n);
+}
+
 export function parseCallback(data: unknown): { action: "ok" | "no"; id: number } | null {
   if (typeof data !== "string") return null;
   const m = /^pay:(ok|no):(\d{1,12})$/.exec(data);
   return m ? { action: m[1] as "ok" | "no", id: Number(m[2]) } : null;
 }
 
-export function proofCaption(p: Pick<Proof, "id" | "customer_name" | "customer_ref" | "amount_kz" | "reference" | "bank" | "paid_on" | "order_summary" | "department">, portalUrl?: string): string {
+const mark = (ok: boolean | null) => (ok === true ? "✅" : ok === false ? "⚠️ NÃO CONFERE" : "❔ não legível");
+
+export function proofCaption(p: Pick<Proof, "id" | "customer_name" | "customer_ref" | "amount_kz" | "reference" | "bank" | "paid_on" | "order_summary" | "department" | "dest_iban" | "dest_name" | "iban_ok" | "name_ok">, portalUrl?: string): string {
+  const alert = p.iban_ok === false || p.name_ok === false;
   const lines = [
+    alert ? `🚨 <b>ATENÇÃO: o destino do comprovativo não é a conta da Luena Design</b>` : null,
     `💰 <b>Comprovativo de pagamento #${p.id}</b>`,
+    `Valor: <b>${kzFmt(p.amount_kz)}</b>`,
+    `IBAN destino: ${esc(p.dest_iban ?? "—")} ${mark(p.iban_ok)}`,
+    `Titular destino: ${esc(p.dest_name ?? "—")} ${mark(p.name_ok)}`,
     `Cliente: ${esc(p.customer_name ?? "—")}`,
     p.customer_ref ? `WhatsApp: ${esc(p.customer_ref)}` : null,
-    `Valor indicado: <b>${kzFmt(p.amount_kz)}</b>`,
     p.bank ? `Banco: ${esc(p.bank)}` : null,
     p.reference ? `Referência: ${esc(p.reference)}` : null,
     p.paid_on ? `Data: ${esc(p.paid_on)}` : null,
@@ -126,7 +152,7 @@ async function downloadFile(conversationId: string, fileId: string): Promise<{ b
 export type ProofInput = {
   conversationId: string; fileIds: string[]; callerId: string | null; customerName: string | null;
   amount: number | null; reference: string | null; bank: string | null; paidOn: string | null;
-  orderSummary: string | null; department: string | null;
+  orderSummary: string | null; department: string | null; destIban: string | null; destName: string | null;
 };
 
 /** Regista o comprovativo, guarda o ficheiro e avisa quem valida pagamentos. Idempotente por conversa+ficheiros. */
@@ -146,6 +172,8 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
     customer_ref: phone ?? input.callerId, customer_name: input.customerName,
     amount_kz: input.amount, reference: input.reference, bank: input.bank, paid_on: input.paidOn,
     order_summary: input.orderSummary, department: input.department,
+    dest_iban: input.destIban, dest_name: input.destName,
+    iban_ok: ibanMatches(input.destIban), name_ok: holderMatches(input.destName),
   }).select("*").single();
   if (error || !row) throw new Error(`payment_proofs: ${error?.message ?? "sem linha"}`);
   const proof = row as Proof;

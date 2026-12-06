@@ -9,7 +9,9 @@ type Proof = {
   amount_kz: number | null; reference: string | null; bank: string | null; paid_on: string | null; order_summary: string | null;
   department: string | null; status: "pendente" | "validado" | "rejeitado"; reviewed_by: string | null; reviewed_at: string | null;
   review_note: string | null; storage_paths: string[]; created_at: string;
+  dest_iban: string | null; dest_name: string | null; iban_ok: boolean | null; name_ok: boolean | null;
 };
+const chk = (ok: boolean | null) => ok === true ? <span className="pill pill-green">confere</span> : ok === false ? <span className="pill pill-red">NÃO CONFERE</span> : <span className="pill">não legível</span>;
 const DEPT: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
 const ST: Record<Proof["status"], { l: string; c: string }> = {
   pendente: { l: "Por validar", c: "pill-red" }, validado: { l: "Validado", c: "pill-green" }, rejeitado: { l: "Rejeitado", c: "" },
@@ -77,7 +79,7 @@ export function Pagamentos({ sb, openCustomer }: { sb: SupabaseClient; openCusto
                 <button className={`crm-row ${sel?.id === p.id ? "sel" : ""}`} onClick={() => setSel(p)}>
                   <span className="ch">#{p.id}</span>
                   <span className="crm-row-main"><strong>{p.customer_name ?? p.customer_ref ?? "Cliente"}</strong><small>{when(p.created_at)}</small></span>
-                  <span className="crm-row-side"><strong>{kz(p.amount_kz)}</strong><span className={`pill ${ST[p.status].c}`}>{ST[p.status].l}</span></span>
+                  <span className="crm-row-side"><strong>{(p.iban_ok === false || p.name_ok === false) ? "⚠️ " : ""}{kz(p.amount_kz)}</strong><span className={`pill ${ST[p.status].c}`}>{ST[p.status].l}</span></span>
                 </button>
               </li>
             ))}
@@ -91,10 +93,13 @@ export function Pagamentos({ sb, openCustomer }: { sb: SupabaseClient; openCusto
               <h2>Comprovativo #{sel.id}</h2>
               <span className={`pill ${ST[sel.status].c}`}>{ST[sel.status].l}</span>
             </header>
+            {(sel.iban_ok === false || sel.name_ok === false) && <p className="auth-error pay-alert">Atenção: o destino deste comprovativo não é a conta da Luena Design (BAI, 0040 0000 6111 5727 10149). Não valide sem confirmar.</p>}
             <dl className="pay-dl">
+              <dt>Valor</dt><dd><strong>{kz(sel.amount_kz)}</strong></dd>
+              <dt>IBAN destino</dt><dd>{sel.dest_iban ?? "—"} {chk(sel.iban_ok)}</dd>
+              <dt>Titular destino</dt><dd>{sel.dest_name ?? "—"} {chk(sel.name_ok)}</dd>
               <dt>Cliente</dt><dd>{sel.customer_name ?? "—"}{sel.customer_id && <button className="link-btn" onClick={() => openCustomer(sel.customer_id!)}>abrir ficha</button>}</dd>
               <dt>WhatsApp</dt><dd>{sel.customer_ref ? <a href={`https://wa.me/${sel.customer_ref.replace(/\D/g, "")}`} target="_blank" rel="noopener">{sel.customer_ref}</a> : "—"}</dd>
-              <dt>Valor indicado</dt><dd><strong>{kz(sel.amount_kz)}</strong></dd>
               <dt>Banco</dt><dd>{sel.bank ?? "—"}</dd>
               <dt>Referência</dt><dd>{sel.reference ?? "—"}</dd>
               <dt>Data</dt><dd>{sel.paid_on ?? "—"}</dd>

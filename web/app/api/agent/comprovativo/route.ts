@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { serviceClient } from "@/lib/staff-auth";
-import { parseKz, registerProof, DEPT_LABEL } from "@/lib/payments";
+import { holderMatches, ibanMatches, parseKz, registerProof, DEPT_LABEL } from "@/lib/payments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,10 +49,15 @@ export async function POST(req: Request) {
       paidOn: str(b.data_pagamento, 40),
       orderSummary: str(b.resumo_pedido, 1000),
       department: dept && DEPT_LABEL[dept] ? dept : null,
+      destIban: str(b.iban_destino, 60),
+      destName: str(b.titular_destino, 120),
     }, `${new URL(req.url).origin}/equipa/painel`);
+    const wrongDest = ibanMatches(b.iban_destino) === false || holderMatches(b.titular_destino) === false;
     return Response.json({
       ok: true,
-      message: r.duplicate
+      message: wrongDest && !r.duplicate
+        ? `Comprovativo registado (n.º ${r.id}), mas o destino não parece ser a conta da Luena Design (BAI, 0040 0000 6111 5727 10149). Avisa o cliente com simpatia que um consultor vai verificar, e repete os dados correctos da conta.`
+        : r.duplicate
         ? "Este comprovativo já estava registado. A equipa está a validar."
         : `Comprovativo registado (n.º ${r.id}). A equipa vai confirmar o pagamento e, depois de validado, a produção começa.`,
     });

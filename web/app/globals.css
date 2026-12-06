@@ -399,3 +399,4 @@ p { margin: 0; }
 .pay-actions .crm-search { min-width: 220px; }
 .tg-table select { font: inherit; font-size: .85rem; padding: 5px 6px; border: 1px solid #d6d9e6; border-radius: 6px; }
 @media (max-width: 760px) { .pay-dl { grid-template-columns: 1fr; } .pay-dl dt { margin-top: 6px; } }
+.pay-alert { background: #fde8e7; border-radius: 8px; padding: 10px 12px; font-weight: 600; }

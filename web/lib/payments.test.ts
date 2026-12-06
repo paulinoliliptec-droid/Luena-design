@@ -44,3 +44,18 @@ test("legenda escapa HTML do cliente e cabe no limite do Telegram", () => {
   assert.ok(c.includes("Corte e costura"));
   assert.ok(c.length <= 1024);
 });
+
+test("IBAN e titular de destino conferem com a conta oficial", async () => {
+  const { ibanMatches, holderMatches } = await import("./payments.ts");
+  assert.equal(ibanMatches("0040 0000 6111 5727 10149"), true);
+  assert.equal(ibanMatches("AO06 0040 0000 6111 5727 1014 9"), true);
+  assert.equal(ibanMatches("AO06.0040.0000.6111.5727.10149"), true);
+  assert.equal(ibanMatches("0006 0000 1234 5678 90123"), false); // outra conta
+  assert.equal(ibanMatches("0040 0000 6111 5727 10148"), false); // um dígito diferente
+  assert.equal(ibanMatches("ilegível"), null);
+  assert.equal(ibanMatches(null), null);
+  assert.equal(holderMatches("LUENA DESIGN"), true);
+  assert.equal(holderMatches("Luena Design, Lda"), true);
+  assert.equal(holderMatches("Fama Design"), false);
+  assert.equal(holderMatches(""), null);
+});
