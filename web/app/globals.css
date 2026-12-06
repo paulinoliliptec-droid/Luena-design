@@ -496,3 +496,36 @@ p { margin: 0; }
 }
 .track-alert { background: #fff4dc; color: #8a5a00; border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
 .nowrap { white-space: nowrap; }
+
+/* ---------- Áreas do admin (cards e menu agrupado) ---------- */
+.staff-nav-group { margin-top: 14px; }
+.staff-nav-group > p { font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .5); margin: 0 0 4px 10px; }
+.area-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-bottom: 22px; }
+.area-card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: grid; gap: 8px; align-content: start; }
+.area-card h2 { font-size: 1.05rem; color: var(--navy-deep); display: flex; gap: 8px; align-items: center; }
+.area-card p { color: var(--muted); font-size: .88rem; }
+.area-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.area-sub { font-size: 1rem; color: var(--navy-deep); margin: 4px 0 10px; }
+
+/* ---------- Finanças e logística ---------- */
+.pill-amber { background: #fff4dc; color: #8a5a00; }
+.fin-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; background: #f8f9fc; border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 10px 0; }
+.fin-form h3 { grid-column: 1 / -1; font-size: 1rem; color: var(--navy-deep); }
+.fin-form label { display: grid; gap: 4px; font-size: .84rem; color: #475467; }
+.fin-form input, .fin-form select { font: inherit; padding: 8px 10px; border: 1px solid #cfd3e0; border-radius: 8px; background: #fff; min-width: 0; }
+.fin-form .fin-check { display: flex; align-items: center; gap: 8px; }
+.fin-wide { grid-column: 1 / -1; }
+.fin-lines { display: grid; gap: 6px; }
+.fin-line { display: grid; grid-template-columns: 2fr 2fr 1fr 1fr; gap: 6px; }
+.fin-line input, .fin-line select { font: inherit; padding: 7px 9px; border: 1px solid #cfd3e0; border-radius: 8px; min-width: 0; }
+.fin-desc { max-width: 320px; overflow-wrap: anywhere; }
+.fin-in { color: #137a3d; font-weight: 600; white-space: nowrap; }
+.fin-out { color: #b42318; font-weight: 600; white-space: nowrap; }
+.fin-late td { background: #fff6f5; }
+.fin-sel td { background: #f0f2ff; }
+.fin-actions { white-space: nowrap; }
+.fin-actions .btn { margin: 2px; }
+.fin-group { border-top: 1px dashed var(--border); padding-top: 10px; margin-top: 10px; display: grid; gap: 8px; }
+.fin-group h3 { font-size: .98rem; }
+button.kpi { font: inherit; text-align: left; cursor: pointer; }
+@media (max-width: 640px) { .fin-line { grid-template-columns: 1fr 1fr; } }
