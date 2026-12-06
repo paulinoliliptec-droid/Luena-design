@@ -437,3 +437,10 @@ p { margin: 0; }
 .track-form { display: flex; gap: 8px; }
 .track-form input { flex: 1; font: inherit; padding: 10px 12px; border: 1px solid #cfd3e0; border-radius: 8px; text-transform: uppercase; }
 .cat-off td { opacity: .55; }
+
+/* Criativos */
+.cr-files { display: flex; flex-wrap: wrap; gap: 10px; }
+.cr-files a, .cr-files figure { margin: 0; display: grid; gap: 4px; justify-items: center; font-size: .78rem; color: var(--muted); }
+.cr-files img { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.cr-refs { display: grid; gap: 10px; }
+.cr-refs .btn { cursor: pointer; width: fit-content; }

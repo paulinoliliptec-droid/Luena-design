@@ -8,6 +8,7 @@ import { Pagamentos } from "./pagamentos";
 import { Consultores } from "./consultores";
 import { Encomendas } from "./encomendas";
 import { Catalogo } from "./catalogo";
+import { Criativos } from "./criativos";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
@@ -23,6 +24,7 @@ const ADMIN_TABS = [
   { id: "pagamentos", label: "Pagamentos" },
   { id: "encomendas", label: "Encomendas" },
   { id: "catalogo", label: "Catálogo e preços" },
+  { id: "criativos", label: "Criativos" },
   { id: "consultores", label: "Consultores" },
   { id: "equipa", label: "Equipa" },
   { id: "salarios", label: "Salários" },
@@ -85,6 +87,7 @@ export default function Painel() {
         {isAdmin && tab === "clientes" && <Customers sb={sb} me={me} focusId={focusCustomer} />}
         {isAdmin && tab === "pipeline" && <Pipeline sb={sb} me={me} openCustomer={openCustomer} />}
         {isAdmin && tab === "telegram" && <TelegramRecipients sb={sb} />}
+        {isAdmin && tab === "criativos" && <Criativos sb={sb} me={me} openCustomer={openCustomer} />}
         {isAdmin && tab === "catalogo" && <Catalogo sb={sb} />}
         {isAdmin && tab === "encomendas" && <Encomendas sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "consultores" && <Consultores sb={sb} openCustomer={openCustomer} />}

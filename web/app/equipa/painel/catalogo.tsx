@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 type P = {
   id?: number; name: string; category: string | null; description: string | null; unit: string;
   price_kz: number | null; bulk_min_qty: number | null; bulk_price_kz: number | null; quote_only: boolean;
-  agent_notes: string | null; active: boolean; sort: number; updated_at?: string; updated_by?: string | null;
+  agent_notes: string | null; active: boolean; sort: number; updated_at?: string; updated_by?: string | null; reference_paths?: string[];
 };
 type H = { id: number; product_name: string; old_price_kz: number | null; new_price_kz: number | null; old_bulk_price_kz: number | null; new_bulk_price_kz: number | null; changed_by: string | null; changed_at: string };
 const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
@@ -71,6 +71,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
             )}
             <label>Descrição (o agente pode dizer ao cliente)<input value={edit.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
             <label>Notas para o agente (o que perguntar, limitações)<input value={edit.agent_notes ?? ""} onChange={(e) => set("agent_notes", e.target.value)} /></label>
+            {edit.id ? <Referencias sb={sb} productId={edit.id} paths={edit.reference_paths ?? []} onChange={(paths) => { setEdit({ ...edit, reference_paths: paths }); load(); }} /> : <p className="staff-note">Guarde o produto primeiro para poder juntar imagens de referência.</p>}
             <label className="rh-check"><input type="checkbox" checked={edit.active} onChange={(e) => set("active", e.target.checked)} />Activo (o agente oferece este produto)</label>
             <div className="rh-actions">
               <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => save(edit)}>{busy ? "A guardar…" : "Guardar"}</button>
@@ -119,5 +120,47 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
         )}
       </section>
     </div>
+  );
+}
+
+// Imagens de referência do produto (base para o Muse gerar propostas personalizadas).
+function Referencias({ sb, productId, paths, onChange }: { sb: SupabaseClient; productId: number; paths: string[]; onChange: (p: string[]) => void }) {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!paths.length) { setUrls({}); return; }
+    sb.storage.from("criativos").createSignedUrls(paths, 3600).then(({ data }) => setUrls(Object.fromEntries((data ?? []).map((d) => [d.path, d.signedUrl]))));
+  }, [sb, paths]);
+  async function upload(files: FileList | null) {
+    if (!files?.length) return;
+    setBusy(true); setErr(null);
+    const added: string[] = [];
+    for (const f of Array.from(files).slice(0, 6)) {
+      if (!/^image\/(png|jpeg|webp)$/.test(f.type) || f.size > 15 * 1024 * 1024) { setErr("Use imagens PNG, JPG ou WEBP até 15 MB."); continue; }
+      const path = `referencias/${productId}/${Date.now()}-${added.length}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
+      const { error } = await sb.storage.from("criativos").upload(path, f, { contentType: f.type });
+      if (!error) added.push(path); else setErr("Não foi possível carregar uma das imagens.");
+    }
+    const next = [...paths, ...added];
+    await sb.from("catalog_products").update({ reference_paths: next }).eq("id", productId);
+    setBusy(false);
+    onChange(next);
+  }
+  async function remove(path: string) {
+    await sb.storage.from("criativos").remove([path]);
+    const next = paths.filter((p) => p !== path);
+    await sb.from("catalog_products").update({ reference_paths: next }).eq("id", productId);
+    onChange(next);
+  }
+  return (
+    <fieldset className="rh-days cr-refs">
+      <legend>Imagens de referência (a primeira é a base das propostas)</legend>
+      <div className="cr-files">
+        {paths.map((p, i) => <figure key={p}>{urls[p] && <img src={urls[p]} alt={`Referência ${i + 1}`} />}<button type="button" className="link-btn" onClick={() => remove(p)}>remover</button></figure>)}
+      </div>
+      <label className="btn btn-sm btn-ghost">{busy ? "A carregar…" : "+ Juntar imagens"}<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(e) => upload(e.target.files)} /></label>
+      {err && <p className="auth-error">{err}</p>}
+    </fieldset>
   );
 }

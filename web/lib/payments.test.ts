@@ -105,3 +105,15 @@ test("catálogo: preço por quantidade e texto para o agente", async () => {
   assert.ok(txt.includes("orçamento à medida"));
   assert.ok(!txt.includes("Antigo"));
 });
+
+test("criativos: instruções para o Muse e link público", async () => {
+  const m = await import("./muse.ts");
+  const p = m.buildPrompt("Camisola de Natal em sublimação total", "nome ANA nas costas, vermelho e verde", true, 1);
+  assert.ok(p.includes("Camisola de Natal"));
+  assert.ok(p.includes("primeira imagem"));
+  assert.ok(p.includes("logótipo"));
+  assert.ok(p.includes("nome ANA nas costas"));
+  assert.ok(!m.buildPrompt("Polo", "bordado", false, 0).includes("primeira imagem"));
+  const c = await import("./creatives.ts");
+  assert.equal(c.proposalUrl("https://x.app", { public_token: "abc" }, 0), "https://x.app/c/abc/0");
+});
