@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { PasswordInput } from "./password-input";
 
 // Login da equipa (administração, operações e secções de produção). Contas criadas pelo administrador.
 export default function EquipaLogin() {
@@ -68,7 +69,7 @@ export default function EquipaLogin() {
           </label>
           <label>
             Palavra-passe
-            <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordInput autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
           {error && <p className="auth-error" role="alert">{error}</p>}
           {resetSent && <p className="auth-ok" role="status">Se a conta existir, receberá um email para definir a palavra-passe.</p>}

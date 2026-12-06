@@ -185,7 +185,7 @@ p { margin: 0; }
 .staff-nav li { padding: 9px 12px; border-radius: 6px; font-size: .92rem; }
 .staff-nav li.active { background: rgba(255, 255, 255, .12); color: #fff; font-weight: 600; }
 .staff-nav li[aria-disabled="true"] { opacity: .55; }
-.staff-main { padding: 22px 28px; }
+.staff-main { padding: 22px 28px; min-width: 0; } /* min-width: 0 impede que tabelas/kanban largos empurrem a página para o lado */
 .staff-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #dfe2ec; flex-wrap: wrap; }
 .staff-top h1 { font-size: 1.5rem; color: var(--navy-deep); }
 .staff-intro { color: var(--muted); margin: 18px 0; }
@@ -272,8 +272,14 @@ p { margin: 0; }
 .timeline p { margin: 2px 0; }
 .timeline small { color: var(--muted); font-size: .78rem; }
 .tl-kind { font-size: .7rem; font-weight: 700; text-transform: uppercase; color: var(--navy); }
-.kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
-.kcol { background: #eef0f6; border-radius: 10px; padding: 10px; display: grid; gap: 8px; align-content: start; min-height: 200px; }
+.kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: 10px; overflow-x: auto; padding: 10px; margin-top: 16px; background: #fff; border: 1px solid #dfe2ec; border-radius: 12px; min-height: calc(100vh - 150px); align-items: stretch; }
+.kcol { background: #f4f6fb; border: 1px solid #e6e9f2; border-top: 4px solid var(--cyan); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 100%; }
+.kcol.stage-novo { border-top-color: var(--cyan); }
+.kcol.stage-qualificado { border-top-color: var(--navy); }
+.kcol.stage-proposta { border-top-color: var(--yellow); }
+.kcol.stage-negociacao { border-top-color: var(--orange); }
+.kcol.stage-ganho { border-top-color: #1fa855; }
+.kcol.stage-perdido { border-top-color: #b8bdd0; }
 .kcol header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 2px 4px 6px; }
 .kcol header small { color: var(--muted); font-size: .78rem; }
 .kcard { background: #fff; border-radius: 8px; padding: 10px; display: grid; gap: 4px; border: 1px solid #e1e4ee; }
@@ -370,3 +376,11 @@ p { margin: 0; }
   .rh-table { font-size: .82rem; }
   .rh-table th, .rh-table td { padding: 6px 4px; }
 }
+
+/* Palavra-passe com «olho» */
+.pw-field { position: relative; display: block; }
+.pw-field input { width: 100%; padding-right: 46px; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 6px; }
+.pw-eye:hover, .pw-eye[aria-pressed="true"] { color: var(--navy); }
+.pw-eye:focus-visible { outline: 3px solid rgba(46, 49, 145, .25); }
+.pw-eye svg { width: 20px; height: 20px; }

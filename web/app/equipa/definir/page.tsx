@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { PasswordInput } from "../password-input";
 
 // Chega-se aqui pelo link do email (convite ou recuperação). O Supabase cria a sessão a partir do link.
 export default function DefinirPalavraPasse() {
@@ -56,11 +57,11 @@ export default function DefinirPalavraPasse() {
             <p className="staff-note">Conta: <strong>{email}</strong></p>
             <label>
               Nova palavra-passe
-              <input type="password" autoComplete="new-password" required minLength={10} value={pw} onChange={(e) => setPw(e.target.value)} />
+              <PasswordInput autoComplete="new-password" required minLength={10} value={pw} onChange={(e) => setPw(e.target.value)} />
             </label>
             <label>
               Repetir palavra-passe
-              <input type="password" autoComplete="new-password" required minLength={10} value={pw2} onChange={(e) => setPw2(e.target.value)} />
+              <PasswordInput autoComplete="new-password" required minLength={10} value={pw2} onChange={(e) => setPw2(e.target.value)} />
             </label>
             {error && <p className="auth-error" role="alert">{error}</p>}
             <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "A guardar…" : "Guardar e entrar"}</button>
