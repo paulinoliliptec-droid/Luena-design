@@ -4,7 +4,7 @@
 
 **Plataforma Luena Design: agente comercial, portal da equipa e Telegram**
 
-Versão 2.2 · 6 de Dezembro de 2026
+Versão 2.3 · 6 de Dezembro de 2026
 
 Este manual explica, em palavras simples, como usar a plataforma da Luena Design. Está dividido por partes: há uma parte para **todos os funcionários** e outra só para a **administração**. Leia apenas a parte que lhe diz respeito.
 
@@ -37,6 +37,9 @@ A plataforma tem três partes que trabalham juntas:
 3. Carregue em **Entrar**.
 
 **Dica:** o desenho do **olho** ao lado da palavra-passe mostra o que escreveu. Carregue outra vez para esconder.
+
+![Página de entrada do portal da equipa.](imagens/02-entrar.png)
+
 
 ## Esqueci-me da palavra-passe
 
@@ -76,6 +79,8 @@ No topo aparece um cartão azul com a hora e um botão grande:
 - Quem trabalha fora (entregas, montagens) pode ser autorizado pela administração a marcar noutro local.
 - A hora registada é a **hora do sistema**, não a do telemóvel. Mudar a hora do telemóvel não altera nada.
 - Não dá para marcar duas entradas seguidas. Se se enganou, fale com a administração para corrigir.
+
+![O meu ponto: o cartão azul com o botão para marcar e o resumo do mês (dados de demonstração).](imagens/20-ponto.png)
 
 ## 3.2 O resumo do mês
 
@@ -194,6 +199,9 @@ O menu da administração está dividido em **áreas**. No **Início** há um ca
 | Equipa | Equipa, Salários, Telegram |
 | Sistema | Observabilidade |
 
+
+![Início da administração: um cartão por área, com atalhos, e o resumo do canal comercial.](imagens/10-inicio.png)
+
 ## 5.1 Vendas
 
 **Conversas.** Todas as conversas do agente (WhatsApp e email). Use os filtros no topo (por tratar, precisam de consultor, pedidos confirmados…). Toque numa conversa para ver o que o cliente escreveu, o resumo e os dados do pedido. Mude o estado: **Por tratar → Em tratamento → Tratado → Arquivado**.
@@ -207,6 +215,9 @@ O menu da administração está dividido em **áreas**. No **Início** há um ca
 **Catálogo e preços.** Os produtos e preços que o agente usa. Quando muda um preço aqui, o agente passa a usá-lo na conversa seguinte. Para um preço que só deve valer a partir de um dia (por exemplo, o início do mês), preencha **Entra em vigor** com essa data: até lá o agente continua a usar o preço actual, e nesse dia, à meia-noite, o preço muda sozinho. Os preços à espera aparecem em **Preços agendados**, onde podem ser cancelados. Cada mudança fica no **Histórico de preços**. Pode marcar um produto como **Orçamento à medida (sem preço fixo)** ou desligá-lo (**Activo**). Também se juntam aqui as **imagens de referência** de cada produto, usadas nos criativos.
 
 **Custo previsto por unidade.** Ao editar um produto, escreva quanto custa fazer uma peça (materiais e mão-de-obra). Este valor só a administração vê: o agente e os clientes nunca o vêem. Serve para calcular a **margem estimada** de cada encomenda, e a lista de produtos mostra a margem prevista em percentagem.
+
+![Catálogo e preços: preço, preço de quantidade, custo previsto com margem, preços agendados e histórico.](imagens/13-catalogo.png)
+
 
 **Consultores.** Os números das pessoas que atendem os casos difíceis. Quando o agente passa um caso, chega o aviso 🔴 no Telegram com o resumo e o número do cliente. Quem pega no caso carrega em **Eu trato** e, no fim, em **Resolvido**.
 
@@ -232,9 +243,17 @@ Para recusar, carregue em **Recusar** e escreva o motivo (o cliente não o vê).
 - Se for **entrega ao domicílio**, a taxa é definida pela administração: responda no Telegram à mensagem "Definir taxa de entrega" com o valor (por exemplo, 5000), ou use **Guardar taxa** no portal.
 - Quando a encomenda fica **Pronta**, um consultor liga ao cliente para combinar o levantamento ou a entrega. No fim, carregue em **Entregue / levantada**.
 
+![Encomendas: uma provisória à espera de validação e outra à espera de pagamento (dados de demonstração).](imagens/11-encomendas.png)
+
 **O cliente acompanha a encomenda** em **luena-design.vercel.app**, na secção "Acompanhar encomenda", escrevendo o código. Vê as fases, as etapas da produção, a barra de progresso e a data prevista. Por segurança, quem errar o código 10 vezes em 15 minutos tem de esperar 15 minutos para tentar de novo.
 
+![O cliente escreve o código LD-XXXXXX para ver o andamento.](imagens/03-acompanhar.png)
+
+
 **Produção.** Todas as etapas de todas as secções (ver 3.0). O responsável de secção pode atribuir etapas às pessoas. Os **roteiros** (a lista de etapas de cada tipo de produto) editam-se aqui: **Novo roteiro**, **Guardar roteiro**. Um roteiro é **o pré-definido**.
+
+![Produção: as etapas de cada encomenda (concluída, em curso, por fazer) e os roteiros.](imagens/12-producao.png)
+
 
 ## 5.3 Finanças
 
@@ -281,12 +300,18 @@ Os aportes e reembolsos entram também nos movimentos da empresa.
 
 **Relatórios.** Encomendas do mês, tempos de produção, materiais e mão-de-obra, e as margens de cada encomenda. **Exportar CSV** descarrega os dados.
 
+![Relatórios do mês: encomendas, prazos, receita, custos e margens (dados de demonstração).](imagens/15-relatorios.png)
+
+
 **Margem estimada e margem real.** Cada encomenda tem duas margens:
 
 - **Estimada:** o valor pago (ou o valor validado) menos o custo previsto do produto vezes a quantidade. É calculada sozinha enquanto a encomenda está provisória, à espera de pagamento ou paga. Quando a produção começa, fica fixa, para se poder comparar no fim.
 - **Real:** fecha-se sozinha quando a encomenda é marcada como **entregue**. Conta os materiais consumidos, o tempo das etapas e os outros custos registados (transporte, horas extra, serviços externos).
 
 Em **Materiais → Custo e margem por encomenda** vê as duas lado a lado e a diferença: um valor negativo quer dizer que custou mais do que o previsto. Se a encomenda não veio de uma proposta visual, escolha aí o **produto do catálogo** e a quantidade, para haver estimativa. Se juntar um custo depois da entrega, carregue em **Recalcular margem real**. O relatório do Telegram também mostra a margem real das encomendas entregues no período.
+
+![Custo e margem por encomenda: margem até agora, estimada, real e a diferença.](imagens/14-materiais.png)
+
 
 ## 5.4 Logística
 
@@ -338,6 +363,28 @@ Aqui vê se a plataforma está a funcionar bem e quanto custa.
 - **Imagens Muse:** quantas propostas visuais foram geradas e quantas falharam.
 - **Saúde dos automatismos:** a última importação de conversas e os avisos fora do horário à espera.
 - **Relatórios no Telegram:** **Ver dia / semana / mês anterior** mostra o relatório no ecrã, e **Enviar agora** envia-o logo.
+
+![Observabilidade: erros, custos do agente, saldo ElevenLabs e imagens Muse (dados de demonstração).](imagens/16-observabilidade.png)
+
+## 5.7 Testes de permissões (segurança)
+
+A plataforma verifica sozinha, **todos os dias às 6h**, que cada pessoa só vê e só mexe no que lhe é permitido. Ninguém precisa de fazer nada; a administração só tem de olhar para o resultado.
+
+**O que é verificado:**
+
+- **Base de dados:** todas as tabelas estão protegidas; os ficheiros (comprovativos, fotografias da produção) são privados; nada fica aberto a quem não entrou no portal.
+- **Cada tipo de pessoa:** o sistema faz de conta que é um visitante sem conta, um administrador, um funcionário da Impressão, o responsável de Corte e Costura e um administrador desactivado, e confirma que cada um só vê o que deve.
+- **Tentativas proibidas:** um funcionário não consegue tornar-se administrador, mudar o valor pago de uma encomenda, lançar custos, criar produtos ou mudar preços, mexer nas finanças, ver os custos previstos, marcar o ponto em nome de outra pessoa, apagar as suas marcações de ponto nem apagar o registo de auditoria.
+- **Funções do servidor:** as que só o sistema pode usar estão fechadas.
+
+**Onde ver o resultado.** Em **Sistema → Observabilidade → Saúde dos automatismos** aparece a linha **Testes de permissões**, com quantos passaram e a hora do último teste. Carregue em **ver detalhe** para ver a lista: um visto verde quer dizer que está certo.
+
+![Testes de permissões: todos passaram; a lista mostra cada verificação.](imagens/17-testes-permissoes.png)
+
+**Se algum teste falhar,** a linha fica vermelha e a falha aparece em **Erros por resolver**, na mesma página. Não mude nada no portal: contacte quem faz a manutenção da plataforma, que corrige a regra. Depois de corrigido, o teste do dia seguinte volta a ficar verde.
+
+**Para quem faz a manutenção.** Antes de cada publicação, corra também os testes ao código (npm test): cada pessoa só mexe nas etapas da sua secção, só o responsável atribui etapas (e só dentro da secção), cada rota do servidor tem de ter a protecção certa (administração, secção, agente, tarefas automáticas), e uma rota nova sem protecção definida faz os testes falharem. Os detalhes estão em docs/db/testes-permissoes.md.
+
 
 # 6. O agente comercial
 
@@ -423,6 +470,7 @@ Peça ao cliente para enviar a foto ou o PDF do comprovativo na mesma conversa d
 
 | Versão | Data | O que mudou |
 |---|---|---|
+| 2.3 | 06/12/2026 | Testes de permissões (5.7); imagens da plataforma com dados de demonstração; texto e parágrafos mais compactos. |
 | 2.2 | 06/12/2026 | Margem estimada e margem real por encomenda; custo previsto por produto no Catálogo; categorias de outros custos. |
 | 2.1 | 06/12/2026 | Encomenda provisória (proposta aprovada → validar → aguardar pagamento → produção); fotografias nas etapas de produção; preços com data de entrada em vigor; limite de tentativas no acompanhamento. |
 | 2.0 | 06/12/2026 | Painel organizado por áreas; produção por etapas e secções; encomendas com código e acompanhamento no site; catálogo, criativos e consultores; **Finanças** (comprovativos automáticos, lançamentos, facturas, extracto, a receber e a pagar, investidores); **Logística** (fornecedores, compras em trânsito, stock); horário e avisos fora do horário; relatórios automáticos no Telegram; Observabilidade (erros e custos); link de acesso que não expira. |

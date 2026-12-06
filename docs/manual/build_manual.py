@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 import markdown
-from fpdf import FPDF, FontFace
+from fpdf import FPDF, FontFace, TextStyle
 from fpdf.enums import XPos, YPos
 
 HERE = Path(__file__).parent
@@ -25,6 +25,7 @@ CYAN = (38, 169, 224)
 YELLOW = (253, 201, 14)
 ORANGE = (242, 143, 63)
 INK = (22, 24, 56)
+BODY = 10  # tamanho da letra do texto
 MUTED = (91, 96, 121)
 
 # Emojis não existem na fonte: trocamos por marcas simples.
@@ -58,9 +59,9 @@ def render_table(pdf: FPDF, table_html: str):
     rows = [r for r in rows if r]
     widths = {2: (32, 68), 3: (12, 16, 72)}.get(len(head), tuple([100 / max(1, len(head))] * len(head)))
     pdf.ln(2)
-    pdf.set_font("DejaVu", "", 9.5)
+    pdf.set_font("DejaVu", "", 9)
     pdf.set_text_color(*INK)
-    with pdf.table(col_widths=widths, text_align="LEFT", line_height=5.6, padding=(1.8, 2.5),
+    with pdf.table(col_widths=widths, text_align="LEFT", line_height=4.8, padding=(1.2, 2.2),
                    headings_style=FontFace(emphasis="B", color=(255, 255, 255), fill_color=NAVY),
                    cell_fill_color=(244, 246, 251), cell_fill_mode="ROWS", borders_layout="HORIZONTAL_LINES",
                    first_row_as_headings=True) as t:
@@ -69,6 +70,29 @@ def render_table(pdf: FPDF, table_html: str):
             for c in r:
                 row.cell(c)
     pdf.ln(3)
+
+
+def render_image(pdf: FPDF, src: str, caption: str):
+    """Imagem a toda a largura útil (ou menos, se for estreita), com legenda por baixo; muda de página se não couber."""
+    from PIL import Image
+    path = HERE / src
+    with Image.open(path) as im:
+        w_px, h_px = im.size
+    w = min(150, w_px * 0.12)  # ecrã inteiro (1280 px) → 150 mm; imagens pequenas ficam mais pequenas
+    h = w * h_px / w_px
+    if pdf.get_y() + h + 9 > pdf.page_break_trigger:
+        pdf.add_page()
+    x = pdf.l_margin + (pdf.epw - w) / 2
+    y = pdf.get_y() + 1.5
+    pdf.image(str(path), x=x, y=y, w=w)
+    pdf.set_draw_color(214, 219, 233)
+    pdf.rect(x, y, w, h)
+    pdf.set_xy(pdf.l_margin, y + h + 1)
+    if caption:
+        pdf.set_font("DejaVu", "I", 8.5)
+        pdf.set_text_color(*MUTED)
+        pdf.multi_cell(0, 4.2, caption, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(2)
 
 
 def clean(text: str) -> str:
@@ -180,24 +204,36 @@ def build(out: Path):
     html = re.sub(r"<blockquote>\s*<p>(.*?)</p>\s*</blockquote>", r"<p><b>\1</b></p>", html, flags=re.S)
     # O fpdf2 não aceita etiquetas dentro das células das tabelas: fica só o texto.
     html = re.sub(r"<(td|th)(\s[^>]*)?>(.*?)</\1>", lambda m: f"<{m.group(1)}{m.group(2) or ''}>{re.sub(r'<[^>]+>', '', m.group(3))}</{m.group(1)}>", html, flags=re.S)
+    # Entrelinha um pouco acima de 1 (o 1.0 do fpdf2 cola as linhas); o espaço entre parágrafos é pequeno.
+    html = re.sub(r"<(p|ul|ol)>(?!<img)", r'<\1 line-height="1.18">', html)
     sections = re.split(r"(?=<h1>)", html)
+    # Texto compacto: menos espaço antes dos títulos, entre parágrafos e entre itens das listas.
     styles = {
-        "h1": FontFace(color=NAVY_DEEP, size_pt=19, emphasis="B"),
-        "h2": FontFace(color=NAVY, size_pt=13.5, emphasis="B"),
-        "h3": FontFace(color=NAVY, size_pt=12, emphasis="B"),
+        "h1": TextStyle(color=NAVY_DEEP, font_size_pt=17, font_style="B", t_margin=0.1, b_margin=0.3),
+        "h2": TextStyle(color=NAVY, font_size_pt=12.5, font_style="B", t_margin=3.5, b_margin=0.25),
+        "h3": TextStyle(color=NAVY, font_size_pt=11, font_style="B", t_margin=2.5, b_margin=0.2),
+        "p": TextStyle(font_size_pt=BODY, t_margin=1.7),
+        "li": TextStyle(font_size_pt=BODY, l_margin=5, t_margin=0.5),
+        "ul": TextStyle(t_margin=1.2),
+        "ol": TextStyle(t_margin=1.2),
         "a": FontFace(color=NAVY),
     }
     for sec in sections:
         if not sec.strip():
             continue
         pdf.add_page()
-        for part in re.split(r"(<table>.*?</table>)", sec, flags=re.S):
+        for part in re.split(r"(<table>.*?</table>|<p><img [^>]*/?></p>)", sec, flags=re.S):
             if not part.strip():
                 continue
             if part.startswith("<table>"):
                 render_table(pdf, part)
                 continue
-            pdf.set_font("DejaVu", "", 10.5)
+            if part.startswith("<p><img"):
+                src = re.search(r'src="([^"]+)"', part).group(1)
+                alt = re.search(r'alt="([^"]*)"', part)
+                render_image(pdf, src, alt.group(1) if alt else "")
+                continue
+            pdf.set_font("DejaVu", "", BODY)
             pdf.set_text_color(*INK)
             pdf.write_html(part, tag_styles=styles, li_prefix_color=CYAN, ul_bullet_char="•")
     pdf.output(str(out))

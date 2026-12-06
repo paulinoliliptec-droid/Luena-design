@@ -7,7 +7,7 @@ import { BarChart, type Bar } from "./rh";
 
 const kz = (n: number | null | undefined) => `${String(Math.round(Number(n ?? 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`;
 const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-const ST: Record<string, string> = { pagamento_validado: "Pagamento confirmado", em_producao: "Em produção", pronta: "Pronta", entregue: "Entregue", cancelada: "Cancelada" };
+const ST: Record<string, string> = { provisoria: "Provisória — a validar", aguarda_pagamento: "A aguardar pagamento", pagamento_validado: "Pagamento confirmado", em_producao: "Em produção", pronta: "Pronta", entregue: "Entregue", cancelada: "Cancelada" };
 const ym = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 const monthStart = (m: string) => `${m}-01T00:00:00+01:00`; // Luanda
 const nextMonth = (m: string) => { const [y, mo] = m.split("-").map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`; };
