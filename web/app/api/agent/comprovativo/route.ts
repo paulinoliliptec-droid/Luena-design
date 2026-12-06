@@ -28,6 +28,11 @@ export async function POST(req: Request) {
   const fileIds = Array.isArray(b.file_ids) ? b.file_ids.filter((x): x is string => typeof x === "string" && /^[\w-]{1,80}$/.test(x)) : [];
   if (!conversationId || !/^[\w-]+$/.test(conversationId)) return Response.json({ ok: false, message: "Falta o identificador da conversa." }, { status: 400 });
 
+  // Sem ficheiro anexado não há comprovativo: o agente pede ao cliente para o enviar (evita avisos falsos).
+  if (fileIds.length === 0) {
+    return Response.json({ ok: false, message: "Ainda não recebi o ficheiro do comprovativo. Pede ao cliente para enviar a foto ou o PDF da transferência nesta conversa do WhatsApp." });
+  }
+
   // Limite por conversa (evita abuso): no máximo 5 comprovativos.
   const { count } = await supa.from("payment_proofs").select("id", { count: "exact", head: true }).eq("el_conversation_id", conversationId);
   if ((count ?? 0) >= 5) return Response.json({ ok: false, message: "Já recebemos vários comprovativos nesta conversa; um consultor vai rever." });
