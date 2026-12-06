@@ -1,4 +1,5 @@
 // Geração de imagens com o Muse Image (Meta). Duas vias, conforme a chave configurada:
+import { logUsage } from "./observe.ts";
 //  - Meta Model API (META_MODEL_API_KEY): https://api.meta.ai/v1, modelo "muse-image-1.0", aceita várias imagens de referência.
 //  - Vercel AI Gateway (AI_GATEWAY_API_KEY): https://ai-gateway.vercel.sh/v1, modelo "meta/muse-image-1.0".
 // Ambas seguem o formato OpenAI Images (generations / edits) e devolvem base64.
@@ -30,6 +31,12 @@ function decode(j: any): ArrayBuffer | null {
 
 /** Gera a proposta. Com referências usa /images/edits (compõe produto + logótipo); sem referências, /images/generations. */
 export async function generateMockup(prompt: string, refs: Ref[], timeoutMs = 90_000): Promise<MuseResult> {
+  const r = await generateMockupInner(prompt, refs, timeoutMs);
+  logUsage("muse_image", { ok: r.ok, ref: r.ok ? r.provider : r.error.slice(0, 120) });
+  return r;
+}
+
+async function generateMockupInner(prompt: string, refs: Ref[], timeoutMs: number): Promise<MuseResult> {
   const p = provider();
   if (!p) return { ok: false, error: "Muse Image não configurado (falta META_MODEL_API_KEY ou AI_GATEWAY_API_KEY)" };
   const signal = AbortSignal.timeout(timeoutMs);

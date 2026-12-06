@@ -14,6 +14,7 @@ import { Materiais } from "./materiais";
 import { Relatorios } from "./relatorios";
 import { Financas } from "./financas";
 import { Logistica } from "./logistica";
+import { Observabilidade } from "./observabilidade";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
@@ -35,6 +36,8 @@ const AREAS: { id: string; title: string; icon: string; desc: string; tabs: { id
     { id: "logistica", label: "Fornecedores e compras" }, { id: "materiais", label: "Stock e materiais" }] },
   { id: "equipa", title: "Equipa", icon: "👥", desc: "Funcionários, assiduidade, salários e avisos do Telegram.", tabs: [
     { id: "equipa", label: "Equipa" }, { id: "salarios", label: "Salários" }, { id: "telegram", label: "Telegram" }] },
+  { id: "sistema", title: "Sistema", icon: "🛠️", desc: "Erros, custos do agente e das imagens, automatismos e relatórios do Telegram.", tabs: [
+    { id: "observabilidade", label: "Observabilidade" }] },
 ];
 const ADMIN_TABS = [{ id: "inicio", label: "Início" }, ...AREAS.flatMap((a) => a.tabs).filter((t) => t.id !== "producao")];
 
@@ -115,6 +118,7 @@ export default function Painel() {
             <Overview sb={sb} go={setTab} />
           </>
         )}
+        {isAdmin && tab === "observabilidade" && <Observabilidade sb={sb} />}
         {isAdmin && tab === "financas" && <Financas sb={sb} me={me} />}
         {isAdmin && tab === "logistica" && <Logistica sb={sb} me={me} goStock={() => setTab("materiais")} />}
         {isAdmin && tab === "conversas" && <Conversations sb={sb} me={me} openCustomer={openCustomer} />}

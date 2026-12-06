@@ -42,6 +42,25 @@ export interface MappedConversation {
   order_confirmed: boolean;
   needs_human: boolean;
   handoff_reason: string | null;
+  usage?: ConversationUsage | null;
+}
+
+export type ConversationUsage = { credits: number | null; usd: number | null; llm_usd: number | null; tokens_in: number; tokens_cached: number; tokens_out: number; model: string | null; tool_calls: number; tool_errors: number; termination: string | null };
+
+/** Custos e consumo da conversa (metadata.charging da ElevenLabs). */
+export function mapUsage(d: any): ConversationUsage | null {
+  const m = d?.metadata;
+  if (!m) return null;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const usage = m.charging?.llm_usage?.irreversible_generation?.model_usage ?? m.charging?.llm_usage?.initiated_generation?.model_usage ?? {};
+  let tin = 0, tcache = 0, tout = 0; let model: string | null = null;
+  for (const [k, u] of Object.entries<any>(usage)) {
+    model = model ?? k;
+    tin += Number(u?.input?.tokens ?? 0); tcache += Number(u?.input_cache_read?.tokens ?? 0); tout += Number(u?.output_total?.tokens ?? 0);
+  }
+  let calls = 0, errs = 0;
+  for (const t of Array.isArray(d.transcript) ? d.transcript : []) for (const r of Array.isArray(t?.tool_results) ? t.tool_results : []) { calls++; if (r?.is_error) errs++; }
+  return { credits: n(m.cost), usd: n(m.cost_fiat), llm_usd: n(m.charging?.llm_price), tokens_in: tin, tokens_cached: tcache, tokens_out: tout, model, tool_calls: calls, tool_errors: errs, termination: typeof m.termination_reason === "string" ? m.termination_reason.slice(0, 200) : null };
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null);
@@ -97,6 +116,7 @@ export function mapConversation(d: any): MappedConversation | null {
     order_confirmed: bool(val("pedido_confirmado")),
     needs_human: bool(val("precisa_humano")),
     handoff_reason: str(val("motivo_humano")),
+    usage: mapUsage(d),
   };
 }
 

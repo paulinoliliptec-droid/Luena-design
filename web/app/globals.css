@@ -529,3 +529,14 @@ p { margin: 0; }
 .fin-group h3 { font-size: .98rem; }
 button.kpi { font: inherit; text-align: left; cursor: pointer; }
 @media (max-width: 640px) { .fin-line { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- Observabilidade ---------- */
+.kpi small { display: block; color: var(--muted); font-size: .75rem; margin-top: 2px; }
+.obs-health { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.obs-health li { padding: 8px 12px; border-radius: 8px; font-size: .9rem; }
+.obs-health li.ok { background: #eefaf2; color: #137a3d; }
+.obs-health li.bad { background: #fde8e7; color: #b42318; }
+.obs-bar { min-width: 120px; }
+.obs-bar span { display: block; height: 8px; border-radius: 999px; background: var(--cyan); min-width: 2px; }
+.obs-msg { font-size: .78rem; white-space: pre-wrap; word-break: break-word; }
+.obs-report { white-space: pre-wrap; background: #f8f9fc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font: .86rem/1.5 var(--font-body, inherit); max-height: 520px; overflow: auto; }
