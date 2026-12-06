@@ -1,0 +1,123 @@
+"use client";
+// Catálogo e preços: o admin cria/edita produtos; o agente usa sempre estes valores.
+import { useCallback, useEffect, useState } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type P = {
+  id?: number; name: string; category: string | null; description: string | null; unit: string;
+  price_kz: number | null; bulk_min_qty: number | null; bulk_price_kz: number | null; quote_only: boolean;
+  agent_notes: string | null; active: boolean; sort: number; updated_at?: string; updated_by?: string | null;
+};
+type H = { id: number; product_name: string; old_price_kz: number | null; new_price_kz: number | null; old_bulk_price_kz: number | null; new_bulk_price_kz: number | null; changed_by: string | null; changed_at: string };
+const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
+const EMPTY: P = { name: "", category: "", description: "", unit: "unidade", price_kz: null, bulk_min_qty: null, bulk_price_kz: null, quote_only: false, agent_notes: "", active: true, sort: 100 };
+
+export function Catalogo({ sb }: { sb: SupabaseClient }) {
+  const [list, setList] = useState<P[] | null>(null);
+  const [hist, setHist] = useState<H[]>([]);
+  const [edit, setEdit] = useState<P | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const [{ data: p }, { data: h }] = await Promise.all([
+      sb.from("catalog_products").select("*").order("active", { ascending: false }).order("sort").order("name"),
+      sb.from("catalog_price_history").select("*").order("changed_at", { ascending: false }).limit(15),
+    ]);
+    setList((p as P[]) ?? []);
+    setHist((h as H[]) ?? []);
+  }, [sb]);
+  useEffect(() => { load(); }, [load]);
+
+  async function save(p: P) {
+    setBusy(true); setMsg(null);
+    const { data } = await sb.auth.getSession();
+    const r = await fetch("/api/catalogo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+      body: JSON.stringify({ product: p }),
+    });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (r.ok) { setMsg({ ok: true, text: `«${j.product.name}» guardado. O agente já usa estes valores.` }); setEdit(null); load(); }
+    else setMsg({ ok: false, text: j.error ?? "Não foi possível guardar." });
+  }
+
+  const set = (k: keyof P, v: unknown) => edit && setEdit({ ...edit, [k]: v });
+  const numOrNull = (v: string) => (v === "" ? null : Number(v));
+
+  return (
+    <div className="rh">
+      <p className="staff-intro">Os preços aqui são os que o agente dá aos clientes, em tempo real. Produtos em «orçamento à medida» não têm preço: o agente recolhe os dados e a equipa prepara o orçamento.</p>
+      {msg && <p className={msg.ok ? "clock-ok" : "auth-error"} role="status">{msg.text}</p>}
+
+      {edit ? (
+        <section className="rh-panel">
+          <h2>{edit.id ? `Editar «${edit.name}»` : "Novo produto"}</h2>
+          <div className="rh-form">
+            <div className="rh-form-grid">
+              <label>Nome<input value={edit.name} onChange={(e) => set("name", e.target.value)} /></label>
+              <label>Categoria<input value={edit.category ?? ""} onChange={(e) => set("category", e.target.value)} placeholder="ex.: Sublimação" /></label>
+              <label>Unidade<input value={edit.unit} onChange={(e) => set("unit", e.target.value)} placeholder="unidade, metro, par…" /></label>
+              <label>Ordem na lista<input type="number" value={edit.sort} onChange={(e) => set("sort", Number(e.target.value))} /></label>
+            </div>
+            <label className="rh-check"><input type="checkbox" checked={edit.quote_only} onChange={(e) => set("quote_only", e.target.checked)} />Orçamento à medida (sem preço fixo)</label>
+            {!edit.quote_only && (
+              <div className="rh-form-grid">
+                <label>Preço por unidade (Kz)<input type="number" min={0} value={edit.price_kz ?? ""} onChange={(e) => set("price_kz", numOrNull(e.target.value))} /></label>
+                <label>Preço de quantidade a partir de (unid.)<input type="number" min={2} value={edit.bulk_min_qty ?? ""} onChange={(e) => set("bulk_min_qty", numOrNull(e.target.value))} placeholder="ex.: 11" /></label>
+                <label>Preço de quantidade (Kz)<input type="number" min={0} value={edit.bulk_price_kz ?? ""} onChange={(e) => set("bulk_price_kz", numOrNull(e.target.value))} /></label>
+              </div>
+            )}
+            <label>Descrição (o agente pode dizer ao cliente)<input value={edit.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
+            <label>Notas para o agente (o que perguntar, limitações)<input value={edit.agent_notes ?? ""} onChange={(e) => set("agent_notes", e.target.value)} /></label>
+            <label className="rh-check"><input type="checkbox" checked={edit.active} onChange={(e) => set("active", e.target.checked)} />Activo (o agente oferece este produto)</label>
+            <div className="rh-actions">
+              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => save(edit)}>{busy ? "A guardar…" : "Guardar"}</button>
+              <button className="btn btn-sm btn-ghost" onClick={() => setEdit(null)}>Cancelar</button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div><button className="btn btn-sm btn-primary" onClick={() => setEdit({ ...EMPTY })}>+ Novo produto</button></div>
+      )}
+
+      <section className="rh-panel">
+        <h2>Produtos</h2>
+        {list === null ? <p className="staff-note">A carregar…</p> : (
+          <div className="rh-scroll">
+            <table className="rh-table">
+              <thead><tr><th>Produto</th><th>Preço</th><th>Preço de quantidade</th><th>Estado</th><th></th></tr></thead>
+              <tbody>
+                {list.map((p) => (
+                  <tr key={p.id} className={p.active ? "" : "cat-off"}>
+                    <td><strong>{p.name}</strong>{p.category ? <small> · {p.category}</small> : null}</td>
+                    <td>{p.quote_only ? <span className="pill">orçamento à medida</span> : `${kz(p.price_kz)} / ${p.unit}`}</td>
+                    <td>{p.bulk_min_qty ? `${kz(p.bulk_price_kz)} a partir de ${p.bulk_min_qty}` : "—"}</td>
+                    <td>{p.active ? <span className="pill pill-green">activo</span> : <span className="pill">desactivado</span>}</td>
+                    <td><button className="link-btn" onClick={() => setEdit({ ...p })}>editar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rh-panel">
+        <h2>Histórico de preços</h2>
+        {hist.length === 0 ? <p className="staff-note">Sem alterações.</p> : (
+          <ul className="rh-events">
+            {hist.map((h) => (
+              <li key={h.id}>
+                {new Date(h.changed_at).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" })} · <b>{h.product_name}</b>: {h.old_price_kz == null && h.old_bulk_price_kz == null ? `criado com ${kz(h.new_price_kz)}` : `${kz(h.old_price_kz)} → ${kz(h.new_price_kz)}`}
+                {(h.old_bulk_price_kz != null || h.new_bulk_price_kz != null) && h.old_price_kz != null ? ` (quantidade: ${kz(h.old_bulk_price_kz)} → ${kz(h.new_bulk_price_kz)})` : ""}
+                <small> · {h.changed_by ?? "—"}</small>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

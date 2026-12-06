@@ -91,3 +91,17 @@ test("encomendas: código, botões, taxa e textos", async () => {
   assert.ok(decodeURIComponent(link!).includes("https://x.app/encomenda/LD-ABC234"));
   assert.equal(o.clientWaLink("AO.bsuid123", "x"), null);
 });
+
+test("catálogo: preço por quantidade e texto para o agente", async () => {
+  const c = await import("./catalog.ts");
+  const natal = { id: 1, name: "Camisola de Natal", category: "Sublimação", description: null, unit: "unidade", price_kz: 15000, bulk_min_qty: 11, bulk_price_kz: 13000, quote_only: false, agent_notes: null, active: true, sort: 10 };
+  assert.equal(c.unitPrice(natal, 10), 15000);
+  assert.equal(c.unitPrice(natal, 11), 13000);
+  assert.equal(c.unitPrice({ ...natal, quote_only: true }, 50), null);
+  assert.ok(c.priceLine(natal).includes("15.000 Kz por unidade"));
+  assert.ok(c.priceLine(natal).includes("a partir de 11 unidades: 13.000 Kz"));
+  const txt = c.catalogForAgent([natal, { ...natal, id: 2, name: "Bandeiras", quote_only: true, price_kz: null, bulk_min_qty: null, bulk_price_kz: null, sort: 5 }, { ...natal, id: 3, name: "Antigo", active: false }]);
+  assert.ok(txt.indexOf("Bandeiras") < txt.indexOf("Camisola"));
+  assert.ok(txt.includes("orçamento à medida"));
+  assert.ok(!txt.includes("Antigo"));
+});

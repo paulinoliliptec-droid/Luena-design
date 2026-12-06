@@ -7,6 +7,7 @@ import { Assiduidade, Equipa, Remuneracao, Salarios } from "./rh";
 import { Pagamentos } from "./pagamentos";
 import { Consultores } from "./consultores";
 import { Encomendas } from "./encomendas";
+import { Catalogo } from "./catalogo";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
@@ -21,12 +22,13 @@ const ADMIN_TABS = [
   { id: "pipeline", label: "Pipeline" },
   { id: "pagamentos", label: "Pagamentos" },
   { id: "encomendas", label: "Encomendas" },
+  { id: "catalogo", label: "Catálogo e preços" },
   { id: "consultores", label: "Consultores" },
   { id: "equipa", label: "Equipa" },
   { id: "salarios", label: "Salários" },
   { id: "telegram", label: "Telegram" },
 ];
-const SOON = ["Produção", "Catálogo e preços", "Materiais e custos", "Relatórios"];
+const SOON = ["Produção", "Materiais e custos", "Relatórios"];
 
 export default function Painel() {
   const router = useRouter();
@@ -83,6 +85,7 @@ export default function Painel() {
         {isAdmin && tab === "clientes" && <Customers sb={sb} me={me} focusId={focusCustomer} />}
         {isAdmin && tab === "pipeline" && <Pipeline sb={sb} me={me} openCustomer={openCustomer} />}
         {isAdmin && tab === "telegram" && <TelegramRecipients sb={sb} />}
+        {isAdmin && tab === "catalogo" && <Catalogo sb={sb} />}
         {isAdmin && tab === "encomendas" && <Encomendas sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "consultores" && <Consultores sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "pagamentos" && <Pagamentos sb={sb} openCustomer={openCustomer} />}

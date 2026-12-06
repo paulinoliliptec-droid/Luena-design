@@ -436,3 +436,4 @@ p { margin: 0; }
 .track-delivery { background: var(--soft); border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
 .track-form { display: flex; gap: 8px; }
 .track-form input { flex: 1; font: inherit; padding: 10px 12px; border: 1px solid #cfd3e0; border-radius: 8px; text-transform: uppercase; }
+.cat-off td { opacity: .55; }
