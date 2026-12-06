@@ -74,3 +74,15 @@ test("aviso Telegram: só para pedido confirmado ou consultor, com HTML escapado
   assert.equal(shouldNotify(normal), true);
   assert.ok(formatAlert(normal, "https://x").includes("Nova conversa com o agente"));
 });
+
+import { alertKind, wantsAlert } from "./telegram.ts";
+
+test("cada destinatário recebe só os tipos de aviso escolhidos", () => {
+  const funcionario = { notify_conversations: false, notify_orders: true, notify_handoff: false };
+  assert.equal(alertKind({ order_confirmed: true, needs_human: true }), "order");
+  assert.equal(alertKind({ order_confirmed: false, needs_human: true }), "handoff");
+  assert.equal(alertKind({ order_confirmed: false, needs_human: false }), "conversation");
+  assert.equal(wantsAlert(funcionario, "order"), true);
+  assert.equal(wantsAlert(funcionario, "handoff"), false);
+  assert.equal(wantsAlert(funcionario, "conversation"), false);
+});

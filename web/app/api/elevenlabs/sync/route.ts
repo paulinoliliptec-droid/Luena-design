@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { ingestConversation } from "@/lib/conversations";
+import { refreshRecipientsFromUpdates } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,8 @@ async function handle(req: Request) {
   if (!url || !key || !el || !agent) return Response.json({ error: "configuração em falta" }, { status: 503 });
 
   const supa = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  // Novos pedidos de acesso ao bot (ficam pendentes até o admin autorizar).
+  await refreshRecipientsFromUpdates(supa).catch(() => 0);
   const headers = { "xi-api-key": el };
   const list = await fetch(`https://api.elevenlabs.io/v1/convai/conversations?agent_id=${encodeURIComponent(agent)}&page_size=30`,
     { headers, signal: AbortSignal.timeout(20_000) });

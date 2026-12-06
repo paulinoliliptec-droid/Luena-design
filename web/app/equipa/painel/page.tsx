@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase-browser";
-import { Conversations, Customers, Overview, Pipeline } from "./crm";
+import { Conversations, Customers, Overview, Pipeline, TelegramRecipients } from "./crm";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 const TABS = [
@@ -10,6 +10,7 @@ const TABS = [
   { id: "conversas", label: "Conversas" },
   { id: "clientes", label: "Clientes" },
   { id: "pipeline", label: "Pipeline" },
+  { id: "telegram", label: "Telegram" },
 ] as const;
 const SOON = ["Encomendas", "Produção", "Catálogo e preços", "Materiais e custos", "Relatórios"];
 
@@ -63,6 +64,7 @@ export default function Painel() {
         {isAdmin && tab === "conversas" && <Conversations sb={sb} me={me} openCustomer={openCustomer} />}
         {isAdmin && tab === "clientes" && <Customers sb={sb} me={me} focusId={focusCustomer} />}
         {isAdmin && tab === "pipeline" && <Pipeline sb={sb} me={me} openCustomer={openCustomer} />}
+        {isAdmin && tab === "telegram" && <TelegramRecipients sb={sb} />}
       </main>
     </div>
   );

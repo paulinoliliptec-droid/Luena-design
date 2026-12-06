@@ -354,3 +354,83 @@ export function Pipeline({ sb, me, openCustomer }: { sb: SupabaseClient; me: { i
     </div>
   );
 }
+
+// ---------------- Telegram (destinatários dos avisos) ----------------
+type Recipient = {
+  chat_id: number; name: string | null; username: string | null; status: "pending" | "approved" | "blocked";
+  notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; last_seen_at: string | null;
+};
+const RSTATUS: Record<string, string> = { pending: "Pendente", approved: "Autorizado", blocked: "Bloqueado" };
+
+export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
+  const [rows, setRows] = useState<Recipient[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data } = await sb.from("telegram_recipients").select("*").order("status").order("created_at", { ascending: false });
+    setRows((data as Recipient[]) ?? []);
+  }, [sb]);
+  useEffect(() => { load(); }, [load]);
+
+  async function call(body: Record<string, unknown>) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch("/api/telegram/recipients", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+      body: JSON.stringify(body),
+    });
+    return r.ok ? r.json() : null;
+  }
+
+  async function refresh() {
+    setBusy(true); setMsg(null);
+    const r = await call({ action: "refresh" });
+    setBusy(false);
+    setMsg(r ? (r.added ? `${r.added} pedido(s) novo(s).` : "Sem pedidos novos.") : "Não foi possível actualizar.");
+    load();
+  }
+  async function setStatus(r: Recipient, action: "approve" | "block") {
+    setBusy(true);
+    await call({ action, chat_id: r.chat_id });
+    setBusy(false);
+    load();
+  }
+  async function toggle(r: Recipient, field: "notify_conversations" | "notify_orders" | "notify_handoff") {
+    await sb.from("telegram_recipients").update({ [field]: !r[field] }).eq("chat_id", r.chat_id);
+    load();
+  }
+
+  return (
+    <div className="tg">
+      <div className="tg-head">
+        <p className="staff-intro">
+          Para receber avisos, a pessoa abre <a href="https://t.me/LuenaD_bot" target="_blank" rel="noopener">t.me/LuenaD_bot</a> e carrega em <b>Start</b>.
+          Depois aparece aqui como pendente: autorize e escolha o que recebe. Ninguém recebe nada sem autorização.
+        </p>
+        <button className="btn btn-sm btn-primary" onClick={refresh} disabled={busy}>{busy ? "A actualizar…" : "Actualizar pedidos"}</button>
+      </div>
+      {msg && <p className="staff-note">{msg}</p>}
+      {rows === null ? <p className="staff-intro">A carregar…</p> : (
+        <table className="tg-table">
+          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.chat_id} className={`tg-${r.status}`}>
+                <td><strong>{r.name ?? "Sem nome"}</strong>{r.username && <small> @{r.username}</small>}</td>
+                <td><span className={`pill ${r.status === "approved" ? "pill-green" : r.status === "blocked" ? "" : "pill-red"}`}>{RSTATUS[r.status]}</span></td>
+                {(["notify_conversations", "notify_orders", "notify_handoff"] as const).map((f) => (
+                  <td key={f}><input type="checkbox" checked={r[f]} disabled={r.status !== "approved"} onChange={() => toggle(r, f)} aria-label={f} /></td>
+                ))}
+                <td className="tg-actions">
+                  {r.status !== "approved" && <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => setStatus(r, "approve")}>Autorizar</button>}
+                  {r.status !== "blocked" && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setStatus(r, "block")}>{r.status === "pending" ? "Recusar" : "Desligar"}</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
