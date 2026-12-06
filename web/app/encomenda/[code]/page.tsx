@@ -8,6 +8,7 @@ export const metadata: Metadata = { title: "Acompanhar encomenda · Luena Design
 type Track = {
   code: string; status: string; delivery_method: "levantamento" | "domicilio"; delivery_fee_kz: number | null; summary: string | null;
   first_name: string; created_at: string; ready_at: string | null; delivered_at: string | null; events: { status: string; at: string }[];
+  due_date?: string | null; stages?: { label: string; status: "pendente" | "em_curso" | "concluida"; started_at: string | null; finished_at: string | null }[];
 };
 const STEPS = [
   { s: "pagamento_validado", l: "Pagamento confirmado", d: "Recebemos e confirmámos o seu pagamento." },
@@ -31,6 +32,9 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
   const t = await load(decodeURIComponent(code));
   const reached = new Map((t?.events ?? []).map((e) => [e.status, e.at]));
   const current = t ? STEPS.findIndex((x) => x.s === t.status) : -1;
+  const stages = t?.stages ?? [];
+  const done = stages.filter((x) => x.status === "concluida").length;
+  const running = stages.find((x) => x.status === "em_curso");
   return (
     <main className="track">
       <header className="track-head">
@@ -47,11 +51,21 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
         <section className="track-card">
           <p className="track-code">Encomenda <strong>{t.code}</strong>{t.first_name ? ` · ${t.first_name}` : ""}</p>
           {t.summary && <p className="track-summary">{t.summary}</p>}
+          {t.due_date && !t.ready_at && <p className="track-due">📅 Data prevista para ficar pronta: <strong>{t.due_date.split("-").reverse().join("/")}</strong></p>}
           <ol className="track-steps">
             {STEPS.map((x, i) => (
               <li key={x.s} className={i < current ? "done" : i === current ? "now" : ""}>
                 <span className="dot" aria-hidden="true">{i <= current ? "✓" : i + 1}</span>
-                <div><strong>{x.l}</strong>{reached.get(x.s) ? <small> · {fmt(reached.get(x.s)!)}</small> : null}<p>{x.d}</p></div>
+                <div><strong>{x.l}</strong>{reached.get(x.s) ? <small> · {fmt(reached.get(x.s)!)}</small> : null}<p>{x.d}</p>
+                  {x.s === "em_producao" && stages.length > 0 && (
+                    <>
+                      <p><b>{done} de {stages.length} etapas concluídas</b>{running ? ` · agora: ${running.label}` : ""}</p>
+                      <ol className="track-stages" aria-label="Etapas da produção">
+                        {stages.map((st, j) => <li key={j} className={`ts-${st.status}`} title={st.finished_at ? `Concluída a ${fmt(st.finished_at)}` : st.started_at ? `Iniciada a ${fmt(st.started_at)}` : "Por iniciar"}>{st.status === "concluida" ? "✓ " : st.status === "em_curso" ? "▶ " : ""}{st.label}</li>)}
+                      </ol>
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ol>

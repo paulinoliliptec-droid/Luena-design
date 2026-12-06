@@ -45,6 +45,7 @@ export default function Home() {
           <nav className="links" aria-label="Secções">
             <a href="#servicos">Serviços</a>
             <a href="#como">Como funciona</a>
+            <a href="#acompanhar">Acompanhar encomenda</a>
             <a href="#contacto">Contacto</a>
           </nav>
           <div className="nav-actions">
@@ -125,6 +126,22 @@ export default function Home() {
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        <section id="acompanhar" className="section alt">
+          <div className="wrap track-land">
+            <div className="sec-head">
+              <p className="eyebrow">Acompanhar encomenda</p>
+              <h2>Veja em que fase está a sua encomenda</h2>
+              <p className="lead">Depois de confirmarmos o pagamento, recebe no WhatsApp um código (LD-XXXXXX). Escreva-o aqui para ver cada etapa da produção e a data prevista.</p>
+            </div>
+            <form action="/encomenda" method="get" className="track-form track-land-form" role="search" aria-label="Acompanhar encomenda">
+              <label htmlFor="codigo" className="sr-only">Código da encomenda</label>
+              <input id="codigo" name="c" placeholder="LD-XXXXXX" autoComplete="off" required pattern="[Ll][Dd]-?[A-Za-z0-9]{6}" title="Formato LD-XXXXXX" maxLength={9} />
+              <button className="btn btn-primary">Acompanhar</button>
+            </form>
+            <p className="track-land-note">Não tem o código? Peça-o no <a href={WA_GERAL} target="_blank" rel="noopener">WhatsApp</a>.</p>
           </div>
         </section>
 

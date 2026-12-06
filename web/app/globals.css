@@ -465,3 +465,16 @@ p { margin: 0; }
 .prod-routes li > strong { display: inline-flex; gap: 8px; align-items: center; }
 .prod-routes small { color: #475467; }
 .prod-route-form { display: grid; gap: 8px; margin-top: 10px; }
+
+/* ---------- Rastreio na landing e etapas na página do cliente ---------- */
+.track-land { display: grid; justify-items: center; text-align: center; gap: 14px; }
+.track-land .sec-head { margin-bottom: 0; }
+.track-land-form { width: 100%; max-width: 460px; }
+.track-land-form input { font-size: 1.05rem; letter-spacing: .06em; background: #fff; }
+.track-land-note { color: var(--muted); font-size: .9rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.track-stages { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.track-stages li { font-size: .8rem; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: var(--muted); border: 1px solid var(--border); }
+.track-stages li.ts-concluida { background: #e3f6ea; color: #137a3d; border-color: #bfe8cd; }
+.track-stages li.ts-em_curso { background: var(--navy); color: #fff; border-color: var(--navy); }
+.track-due { font-size: .92rem; }
