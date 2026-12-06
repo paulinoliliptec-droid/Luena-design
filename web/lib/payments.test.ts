@@ -117,3 +117,11 @@ test("criativos: instruções para o Muse e link público", async () => {
   const c = await import("./creatives.ts");
   assert.equal(c.proposalUrl("https://x.app", { public_token: "abc" }, 0), "https://x.app/c/abc/0");
 });
+
+test("muse: detecta o formato real da imagem", async () => {
+  const m = await import("./muse.ts");
+  const ab = (arr: number[]) => new Uint8Array(arr).buffer;
+  assert.equal(m.sniffMime(ab([0xff, 0xd8, 0xff, 0xe1])), "image/jpeg");
+  assert.equal(m.sniffMime(ab([0x89, 0x50, 0x4e, 0x47])), "image/png");
+  assert.equal(m.sniffMime(ab([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50])), "image/webp");
+});

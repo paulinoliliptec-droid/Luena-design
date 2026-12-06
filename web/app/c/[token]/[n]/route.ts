@@ -15,5 +15,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   if (!path) return new Response("Não encontrado", { status: 404 });
   const { data: file } = await supa.storage.from("criativos").download(path);
   if (!file) return new Response("Não encontrado", { status: 404 });
-  return new Response(file, { headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex" } });
+  const type = path.endsWith(".png") ? "image/png" : path.endsWith(".webp") ? "image/webp" : "image/jpeg";
+  return new Response(file, { headers: { "Content-Type": type, "Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex" } });
 }

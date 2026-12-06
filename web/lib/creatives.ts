@@ -34,7 +34,7 @@ async function downloadConversationFile(conv: string, fileId: string): Promise<R
 async function loadStored(supa: SupabaseClient, path: string): Promise<Ref | null> {
   const { data } = await supa.storage.from("criativos").download(path);
   if (!data) return null;
-  const mime = data.type || (path.endsWith(".png") ? "image/png" : "image/jpeg");
+  const mime = data.type || (path.endsWith(".png") ? "image/png" : path.endsWith(".webp") ? "image/webp" : "image/jpeg");
   return { bytes: await data.arrayBuffer(), mime, name: path.split("/").pop() ?? "ref" };
 }
 
@@ -50,7 +50,7 @@ async function sendPhotoTo(chats: number[], png: ArrayBuffer | null, caption: st
       const fd = new FormData();
       fd.set("chat_id", String(chat)); fd.set("caption", caption.slice(0, 1020)); fd.set("parse_mode", "HTML");
       if (keyboard) fd.set("reply_markup", JSON.stringify(keyboard));
-      fd.set("photo", new Blob([png], { type: "image/png" }), "proposta.png");
+      fd.set("photo", new Blob([png], { type: "image/jpeg" }), "proposta.jpg");
       ok = await tgCall("sendPhoto", fd);
     }
     if (!ok) await tgCall("sendMessage", { chat_id: chat, text: caption.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, ...(keyboard ? { reply_markup: keyboard } : {}) });
@@ -79,8 +79,9 @@ async function runGeneration(supa: SupabaseClient, c: Creative, extraNotes?: str
   c.attempts += 1;
   if (!res.ok) return res;
   const n = c.generated_paths.length;
-  const path = `pedidos/${c.id}/proposta-${n + 1}.png`;
-  const up = await supa.storage.from("criativos").upload(path, res.png, { contentType: "image/png", upsert: true });
+  const ext = res.mime === "image/png" ? "png" : res.mime === "image/webp" ? "webp" : "jpg";
+  const path = `pedidos/${c.id}/proposta-${n + 1}.${ext}`;
+  const up = await supa.storage.from("criativos").upload(path, res.png, { contentType: res.mime === "application/octet-stream" ? "image/jpeg" : res.mime, upsert: true });
   if (up.error) return { ok: false, error: `armazenamento: ${up.error.message}` };
   c.generated_paths = [...c.generated_paths, path];
   await supa.from("creative_requests").update({ generated_paths: c.generated_paths, status: "gerado" }).eq("id", c.id);
