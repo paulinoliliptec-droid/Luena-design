@@ -125,3 +125,16 @@ test("muse: detecta o formato real da imagem", async () => {
   assert.equal(m.sniffMime(ab([0x89, 0x50, 0x4e, 0x47])), "image/png");
   assert.equal(m.sniffMime(ab([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50])), "image/webp");
 });
+
+test("encomenda provisória: botões, resumo e mensagem de pagamento", async () => {
+  const o = await import("./orders.ts");
+  assert.deepEqual(o.parseOrderCallback("ord:val:12"), { action: "val", id: 12 });
+  assert.deepEqual(o.parseOrderCallback("ord:rej:12"), { action: "rej", id: 12 });
+  assert.equal(o.validationKeyboard({ id: 5 }).inline_keyboard[0][0].callback_data, "ord:val:5");
+  const order = { id: 5, code: "LD-ABC234", customer_name: "Ana <b>", customer_ref: "+244923000000", summary: "Polos · 20 un.", quantity: 20, estimate_kz: 260000 } as any;
+  const t = o.provisionalText(order, { product: "Polos", unitPrice: 13000, priceText: "13.000 Kz por unidade", creativeId: 9 });
+  assert.ok(t.includes("LD-ABC234") && t.includes("Ana &lt;b&gt;") && t.includes("260.000 Kz") && t.includes("Criativo #9"));
+  assert.ok(t.includes("não vai para produção"));
+  const m = o.awaitingPaymentMessage(order, "https://x.app");
+  assert.ok(m.includes("0040 0000 6111 5727 10149") && m.includes("260.000 Kz") && m.includes("https://x.app/encomenda/LD-ABC234"));
+});

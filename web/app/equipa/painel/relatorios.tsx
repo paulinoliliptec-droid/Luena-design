@@ -24,7 +24,7 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
   const load = useCallback(async () => {
     setRaw(null);
     const from6 = monthStart(shiftMonth(month, -5)), to = monthStart(nextMonth(month));
-    const { data: orders } = await sb.from("orders").select("id, code, customer_name, status, paid_kz, delivery_fee_kz, due_date, ready_at, created_at").gte("created_at", from6).lt("created_at", to).order("created_at");
+    const { data: orders } = await sb.from("orders").select("id, code, customer_name, status, paid_kz, delivery_fee_kz, due_date, ready_at, created_at").gte("created_at", from6).lt("created_at", to).not("status", "in", "(provisoria,aguarda_pagamento,cancelada)").order("created_at");
     const ids = (orders ?? []).map((o) => o.id);
     const none = { data: [] as any[] };
     const [tasks, movs, others, staff, proofs, mats, blocked] = await Promise.all([

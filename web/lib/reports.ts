@@ -36,11 +36,11 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
   const f = from.toISOString(), t = to.toISOString();
   const todayIso = new Date(now.getTime() + LUANDA).toISOString().slice(0, 10);
   const fromDay = new Date(from.getTime() + LUANDA).toISOString().slice(0, 10), toDay = new Date(to.getTime() + LUANDA - 1).toISOString().slice(0, 10);
-  const [conv, proofsNew, proofsOk, ordersNew, ordersReady, ordersDone, ordersLate, tasks, blocked, finIn, finOut, receber, pagar, esc, escOpen, creat, purchTransit, purchLate, mats, errs, muse, att, staff, debt] = await Promise.all([
+  const [conv, proofsNew, proofsOk, ordersNew, ordersReady, ordersDone, ordersLate, tasks, blocked, finIn, finOut, receber, pagar, esc, escOpen, creat, purchTransit, purchLate, mats, errs, muse, att, staff, debt, waiting] = await Promise.all([
     supa.from("agent_conversations").select("order_confirmed, needs_human, usage").gte("started_at", f).lt("started_at", t),
     supa.from("payment_proofs").select("amount_kz").gte("created_at", f).lt("created_at", t),
     supa.from("payment_proofs").select("amount_kz").eq("status", "validado").gte("reviewed_at", f).lt("reviewed_at", t),
-    supa.from("orders").select("id", { count: "exact", head: true }).gte("created_at", f).lt("created_at", t),
+    supa.from("orders").select("id", { count: "exact", head: true }).gte("paid_at", f).lt("paid_at", t),
     supa.from("orders").select("id", { count: "exact", head: true }).gte("ready_at", f).lt("ready_at", t),
     supa.from("orders").select("id", { count: "exact", head: true }).gte("delivered_at", f).lt("delivered_at", t),
     supa.from("orders").select("code").lt("due_date", todayIso).in("status", ["pagamento_validado", "em_producao"]),
@@ -61,6 +61,7 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
     supa.from("attendance_events").select("user_id").eq("kind", "in").eq("voided", false).gte("at", f).lt("at", t),
     supa.from("staff_profiles").select("user_id", { count: "exact", head: true }).eq("active", true),
     supa.from("finance_investor_balance").select("em_divida_kz"),
+    supa.from("orders").select("status").in("status", ["provisoria", "aguarda_pagamento"]),
   ]);
 
   const c = conv.data ?? [];
@@ -85,7 +86,8 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
     `Criativos pedidos: ${creat.data?.length ?? 0}${creat.data?.length ? ` (aprovados: ${creat.data.filter((x) => x.status === "aprovado").length})` : ""}`,
     "",
     "<b>🧵 Encomendas e produção</b>",
-    `Novas: ${ordersNew.count ?? 0} · prontas: ${ordersReady.count ?? 0} · entregues: ${ordersDone.count ?? 0} · etapas concluídas: ${tasks.count ?? 0}`,
+    `Provisórias por validar: ${(waiting.data ?? []).filter((o) => o.status === "provisoria").length} · a aguardar pagamento: ${(waiting.data ?? []).filter((o) => o.status === "aguarda_pagamento").length}`,
+    `Pagas (entraram em produção): ${ordersNew.count ?? 0} · prontas: ${ordersReady.count ?? 0} · entregues: ${ordersDone.count ?? 0} · etapas concluídas: ${tasks.count ?? 0}`,
     (ordersLate.data?.length ?? 0) > 0 ? `⚠️ Fora do prazo: ${h(ordersLate.data!.map((o) => o.code).join(", "))}` : "Nenhuma encomenda fora do prazo.",
     (blocked.data?.length ?? 0) > 0 ? `⛔ Etapas bloqueadas: ${h(blocked.data!.map((b) => `${b.label}${b.block_reason ? ` (${b.block_reason})` : ""}`).join("; ").slice(0, 400))}` : null,
     "",

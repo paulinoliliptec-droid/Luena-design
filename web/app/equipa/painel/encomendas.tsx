@@ -1,14 +1,17 @@
 "use client";
-// Encomendas (criadas quando o pagamento é validado). O cliente acompanha em /encomenda/CÓDIGO.
+// Encomendas: provisórias (proposta visual aprovada, a validar), a aguardar pagamento, e as pagas em produção.
+// O cliente acompanha em /encomenda/CÓDIGO.
 import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Order = {
   id: number; code: string; customer_name: string | null; customer_ref: string | null; customer_id: string | null; summary: string | null;
   status: string; delivery_method: "levantamento" | "domicilio"; delivery_address: string | null; delivery_fee_kz: number | null;
-  paid_kz: number | null; created_at: string;
+  paid_kz: number | null; created_at: string; estimate_kz: number | null; quantity: number | null; creative_id: number | null;
+  validated_by: string | null; cancel_reason: string | null;
 };
 const ST: Record<string, { l: string; c: string }> = {
+  provisoria: { l: "Provisória — validar", c: "pill-amber" }, aguarda_pagamento: { l: "A aguardar pagamento", c: "pill-amber" },
   pagamento_validado: { l: "Pagamento confirmado", c: "" }, em_producao: { l: "Em produção", c: "" },
   pronta: { l: "Pronta — ligar ao cliente", c: "pill-red" }, entregue: { l: "Entregue", c: "pill-green" }, cancelada: { l: "Cancelada", c: "" },
 };
@@ -19,6 +22,7 @@ export function Encomendas({ sb, openCustomer }: { sb: SupabaseClient; openCusto
   const [list, setList] = useState<Order[] | null>(null);
   const [filter, setFilter] = useState<"abertas" | "todas">("abertas");
   const [fee, setFee] = useState<Record<string, string>>({});
+  const [est, setEst] = useState<Record<number, string>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -35,6 +39,7 @@ export function Encomendas({ sb, openCustomer }: { sb: SupabaseClient; openCusto
     const r = await fetch("/api/encomendas", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     setMsg(r.ok ? { ok: true, text: ok } : { ok: false, text: j.error ?? "Não foi possível." });
+    if (r.ok && j.wa) window.open(j.wa, "_blank", "noopener");
     load();
   }
   const paidLink = (o: Order) => {
@@ -52,7 +57,7 @@ export function Encomendas({ sb, openCustomer }: { sb: SupabaseClient; openCusto
         <button className={filter === "abertas" ? "on" : ""} onClick={() => setFilter("abertas")}>Em curso</button>
         <button className={filter === "todas" ? "on" : ""} onClick={() => setFilter("todas")}>Todas</button>
       </div>
-      {list === null ? <p className="staff-note">A carregar…</p> : list.length === 0 ? <p className="staff-note">Sem encomendas {filter === "abertas" ? "em curso" : "ainda"}. Nascem quando um comprovativo é validado.</p> : (
+      {list === null ? <p className="staff-note">A carregar…</p> : list.length === 0 ? <p className="staff-note">Sem encomendas {filter === "abertas" ? "em curso" : "ainda"}. Nascem quando o cliente aprova uma proposta visual (provisórias) ou quando um comprovativo é validado.</p> : (
         <ul className="esc-list">
           {list.map((o) => {
             const phone = o.customer_ref && /^\+\d+$/.test(o.customer_ref) ? o.customer_ref : null;
@@ -62,9 +67,20 @@ export function Encomendas({ sb, openCustomer }: { sb: SupabaseClient; openCusto
                 <header>
                   <strong>{o.code} · {o.customer_name ?? "Cliente"}</strong>
                   <span className={`pill ${ST[o.status]?.c ?? ""}`}>{ST[o.status]?.l ?? o.status}</span>
-                  <small>{when(o.created_at)} · pago {kz(o.paid_kz)} · {o.delivery_method === "domicilio" ? "🚚 domicílio" : "🏬 levantamento"}</small>
+                  <small>{when(o.created_at)} · {o.paid_kz != null ? `pago ${kz(o.paid_kz)}` : o.estimate_kz != null ? `estimado ${kz(o.estimate_kz)}` : "valor por definir"}{o.quantity ? ` · ${o.quantity} un.` : ""} · {o.delivery_method === "domicilio" ? "🚚 domicílio" : "🏬 levantamento"}</small>
                 </header>
                 {o.summary && <p className="esc-q">{o.summary}</p>}
+                {o.creative_id && <p className="staff-note">Proposta visual aprovada: Criativo #{o.creative_id} (separador Criativos).</p>}
+                {o.status === "provisoria" && (
+                  <div className="esc-actions">
+                    <span>Confirme o preço, a quantidade e o prazo. Só depois o cliente recebe os dados de pagamento.</span>
+                    <input className="crm-search" type="number" min={0} placeholder={`Valor final (Kz)${o.estimate_kz != null ? ` · estimado ${Math.round(o.estimate_kz)}` : ""}`} value={est[o.id] ?? ""} onChange={(e) => setEst({ ...est, [o.id]: e.target.value })} />
+                    <button className="btn btn-sm btn-primary" onClick={() => call({ action: "validate", id: o.id, estimate: est[o.id] ?? "" }, `${o.code} validada. Abriu-se o WhatsApp com os dados de pagamento para o cliente.`)}>✅ Validar encomenda</button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => { const reason = prompt("Motivo da recusa (o cliente não vê):"); if (reason !== null) call({ action: "reject", id: o.id, reason }, `${o.code} recusada.`); }}>❌ Recusar</button>
+                  </div>
+                )}
+                {o.status === "aguarda_pagamento" && <p className="staff-note">Validada{o.validated_by ? ` por ${o.validated_by}` : ""}. Quando o comprovativo do cliente for validado, a encomenda entra em produção sozinha.</p>}
+                {o.status === "cancelada" && o.cancel_reason && <p className="staff-note">Motivo: {o.cancel_reason}</p>}
                 {o.delivery_method === "domicilio" && (
                   <div className="esc-actions">
                     <span>Morada: <b>{o.delivery_address ?? "por confirmar"}</b> · Taxa: <b>{kz(o.delivery_fee_kz)}</b></span>

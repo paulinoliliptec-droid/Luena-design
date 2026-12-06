@@ -17,6 +17,8 @@ export async function POST(req: Request) {
   if (!Number.isSafeInteger(id) || (b.decisao !== "aprovado" && b.decisao !== "alteracoes")) return Response.json({ ok: false, message: "Indica o pedido_id e a decisão (aprovado ou alteracoes)." }, { status: 400 });
   const notes = typeof b.notas === "string" ? b.notas.trim().slice(0, 800) || null : null;
   const conv = typeof b.conversation_id === "string" ? b.conversation_id : null;
-  const r = await answerCreative(supa, id, conv, b.decisao === "aprovado", notes, new URL(req.url).origin);
-  return Response.json({ ok: r.ok, message: r.message, imagem_url: r.imageUrl ?? null });
+  const qn = Number(typeof b.quantidade === "string" ? b.quantidade.replace(/\D/g, "") : b.quantidade);
+  const qty = Number.isSafeInteger(qn) && qn > 0 && qn <= 1_000_000 ? qn : null;
+  const r = await answerCreative(supa, id, conv, b.decisao === "aprovado", notes, new URL(req.url).origin, qty);
+  return Response.json({ ok: r.ok, message: r.message, imagem_url: r.imageUrl ?? null, encomenda: r.orderCode ?? null });
 }

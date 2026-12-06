@@ -10,6 +10,11 @@ type Track = {
   first_name: string; created_at: string; ready_at: string | null; delivered_at: string | null; events: { status: string; at: string }[];
   due_date?: string | null; stages?: { label: string; status: "pendente" | "em_curso" | "concluida"; started_at: string | null; finished_at: string | null }[];
 };
+// Encomendas que nasceram de uma proposta visual aprovada passam primeiro por estas duas fases.
+const PRE_STEPS = [
+  { s: "provisoria", l: "Encomenda registada", d: "Recebemos o seu pedido e a proposta aprovada. A equipa está a confirmar o preço final e o prazo." },
+  { s: "aguarda_pagamento", l: "A aguardar pagamento", d: "Encomenda validada. Faça a transferência para o Banco BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149, e envie o comprovativo no WhatsApp." },
+];
 const STEPS = [
   { s: "pagamento_validado", l: "Pagamento confirmado", d: "Recebemos e confirmámos o seu pagamento." },
   { s: "em_producao", l: "Em produção", d: "A equipa está a preparar a sua encomenda (normalmente 4 a 6 dias úteis)." },
@@ -31,7 +36,8 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
   const { code } = await params;
   const t = await load(decodeURIComponent(code));
   const reached = new Map((t?.events ?? []).map((e) => [e.status, e.at]));
-  const current = t ? STEPS.findIndex((x) => x.s === t.status) : -1;
+  const steps = t && (reached.has("provisoria") || t.status === "provisoria" || t.status === "aguarda_pagamento") ? [...PRE_STEPS, ...STEPS] : STEPS;
+  const current = t ? steps.findIndex((x) => x.s === t.status) : -1;
   const stages = t?.stages ?? [];
   const done = stages.filter((x) => x.status === "concluida").length;
   const running = stages.find((x) => x.status === "em_curso");
@@ -54,8 +60,8 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
           {t.due_date && !t.ready_at && t.status !== "cancelada" && <p className="track-due">📅 Data prevista para ficar pronta: <strong>{t.due_date.split("-").reverse().join("/")}</strong></p>}
           {t.status === "cancelada" && <p className="track-alert" role="status">Esta encomenda foi cancelada. Se tiver dúvidas, fale connosco no WhatsApp.</p>}
           <ol className="track-steps">
-            {STEPS.map((x, i) => {
-              const isDone = i < current || (i === current && x.s !== "em_producao");
+            {steps.map((x, i) => {
+              const isDone = i < current || (i === current && !["em_producao", "provisoria", "aguarda_pagamento"].includes(x.s));
               return (
                 <li key={x.s} className={isDone ? "done" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
                   <span className="dot" aria-hidden="true">{isDone ? "✓" : i + 1}</span>

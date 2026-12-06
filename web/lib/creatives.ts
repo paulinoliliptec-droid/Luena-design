@@ -4,6 +4,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneFromCaller, tgCall } from "./payments.ts";
 import { buildPrompt, generateMockup, museConfigured, type Ref } from "./muse.ts";
+import { newOrderCode, provisionalText, validationKeyboard, type Order } from "./orders.ts";
+import { priceLine, unitPrice, type Product } from "./catalog.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const IMG_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf", "image/svg+xml": "svg" };
@@ -144,8 +146,38 @@ export async function createCreative(supa: SupabaseClient, input: CreativeInput,
 }
 
 /** Resposta do cliente à proposta: aprova ou pede alterações (até MAX_ATTEMPTS gerações automáticas). */
-export async function answerCreative(supa: SupabaseClient, id: number, conversationId: string | null, approved: boolean, notes: string | null, origin: string):
-  Promise<{ ok: boolean; message: string; imageUrl?: string }> {
+/** Proposta aprovada → encomenda provisória para a administração validar (nunca vai directa para produção). */
+export async function createProvisionalOrder(supa: SupabaseClient, c: Creative, quantity: number | null, notes: string | null, png: ArrayBuffer | null): Promise<Order | null> {
+  const { data: existing } = await supa.from("orders").select("*").eq("creative_id", c.id).maybeSingle();
+  if (existing) return existing as Order;
+  let product: Product | null = null;
+  if (c.product_id) { const { data } = await supa.from("catalog_products").select("*").eq("id", c.product_id).maybeSingle(); product = (data as Product) ?? null; }
+  const unit = product && quantity ? unitPrice(product, quantity) : null;
+  const summary = [c.product_name, quantity ? `${quantity} un.` : null, c.brief, notes ? `Notas: ${notes}` : null].filter(Boolean).join(" · ").slice(0, 1500);
+  let order: Order | null = null;
+  for (let attempt = 0; attempt < 5 && !order; attempt++) {
+    const { data, error } = await supa.from("orders").insert({
+      code: newOrderCode(), status: "provisoria", creative_id: c.id, customer_id: c.customer_id, customer_ref: c.customer_ref,
+      customer_name: c.customer_name, summary, quantity, estimate_kz: unit != null && quantity ? unit * quantity : null,
+    }).select("*").single();
+    if (data) order = data as Order;
+    else if (error && /orders_creative_once/.test(error.message)) {
+      const { data: again } = await supa.from("orders").select("*").eq("creative_id", c.id).maybeSingle();
+      return (again as Order) ?? null;
+    } else if (error && !/duplicate|unique/i.test(error.message)) { console.error("encomenda provisória:", error.message); return null; }
+  }
+  if (!order) return null;
+  await supa.from("order_events").insert({ order_id: order.id, status: "provisoria", actor: "Agente (proposta aprovada)" });
+  await supa.from("audit_logs").insert({ actor: "agente", action: "order.provisional", target: order.code, details: { creative: c.id, quantity, estimate: order.estimate_kz ?? null } });
+  if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: `Encomenda provisória ${order.code} criada (proposta visual aprovada).` });
+  const text = provisionalText(order, { product: c.product_name, unitPrice: unit, priceText: product ? priceLine(product) : null, notes, creativeId: c.id });
+  const { data: admins } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+  await sendPhotoTo((admins ?? []).map((a) => a.chat_id), png, text, validationKeyboard(order));
+  return order;
+}
+
+export async function answerCreative(supa: SupabaseClient, id: number, conversationId: string | null, approved: boolean, notes: string | null, origin: string, quantity: number | null = null):
+  Promise<{ ok: boolean; message: string; imageUrl?: string; orderCode?: string }> {
   const { data } = await supa.from("creative_requests").select("*").eq("id", id).maybeSingle();
   const c = data as Creative | null;
   if (!c || (c.el_conversation_id && conversationId && c.el_conversation_id !== conversationId)) return { ok: false, message: "Pedido de criativo não encontrado nesta conversa." };
@@ -162,7 +194,10 @@ export async function answerCreative(supa: SupabaseClient, id: number, conversat
       `\n👉 Preparar o ficheiro de impressão/estampagem no Illustrator a partir desta proposta e do logótipo original (portal → Criativos #${c.id}).`,
     ].filter(Boolean).join("\n");
     await sendPhotoTo([...new Set([...(await staffChats(supa, "notify_production")), ...(await staffChats(supa, "notify_orders"))])], png, caption);
-    return { ok: true, message: "Proposta aprovada e enviada à equipa de design. Diz ao cliente que a equipa prepara o ficheiro final e segue para o orçamento/pagamento." };
+    const order = await createProvisionalOrder(supa, c, quantity, notes, png);
+    return order
+      ? { ok: true, orderCode: order.code, message: `Proposta aprovada. Ficou registada a encomenda provisória ${order.code}. Diz ao cliente o código e explica que a equipa vai confirmar o preço final, as quantidades e o prazo; depois de validada, ele recebe os dados de pagamento e só com o pagamento confirmado a encomenda entra em produção. NÃO peças o pagamento agora.` }
+      : { ok: true, message: "Proposta aprovada e enviada à equipa. Diz ao cliente que a equipa confirma o preço final e o prazo e depois envia os dados de pagamento." };
   }
 
   const feedback = [c.feedback, notes].filter(Boolean).join(" | ").slice(0, 1500);

@@ -106,7 +106,7 @@ async function holidays(supa: SupabaseClient): Promise<Set<string>> {
 }
 
 /** Cria as etapas da encomenda a partir de um roteiro (o pré-definido se não indicado) e fixa o prazo. */
-export async function createTasks(supa: SupabaseClient, order: Pick<Order, "id" | "created_at"> & { quantity?: number | null }, routeId?: number | null): Promise<Task[]> {
+export async function createTasks(supa: SupabaseClient, order: Pick<Order, "id" | "created_at"> & { quantity?: number | null; paid_at?: string | null }, routeId?: number | null): Promise<Task[]> {
   // Sem roteiro indicado: usa o do produto do catálogo citado no pedido (se tiver), senão o pré-definido.
   if (!routeId) {
     const { data: o } = await supa.from("orders").select("summary").eq("id", order.id).maybeSingle();
@@ -121,14 +121,15 @@ export async function createTasks(supa: SupabaseClient, order: Pick<Order, "id" 
   const rows = steps.map((s, i) => ({ order_id: order.id, seq: i + 1, label: s.label, department: s.department, qty_planned: order.quantity ?? null }));
   const { data, error } = await supa.from("production_tasks").insert(rows).select("*");
   if (error) throw new Error(`production_tasks: ${error.message}`);
-  const due = addWorkingDays(luandaDate(new Date(order.created_at)), DUE_WORKING_DAYS, await holidays(supa));
+  // O prazo conta a partir do pagamento validado (a encomenda provisória pode ter sido criada dias antes).
+  const due = addWorkingDays(luandaDate(new Date(order.paid_at ?? order.created_at)), DUE_WORKING_DAYS, await holidays(supa));
   await supa.from("orders").update({ route_id: route.id, due_date: due }).eq("id", order.id);
   return ((data ?? []) as Task[]).sort((a, b) => a.seq - b.seq);
 }
 
 /** Troca o roteiro de uma encomenda (só se nenhuma etapa começou). */
 export async function changeRoute(supa: SupabaseClient, orderId: number, routeId: number): Promise<{ ok: true; tasks: Task[] } | { ok: false; reason: string }> {
-  const { data: order } = await supa.from("orders").select("id, created_at, status, quantity").eq("id", orderId).maybeSingle();
+  const { data: order } = await supa.from("orders").select("id, created_at, status, quantity, paid_at").eq("id", orderId).maybeSingle();
   if (!order) return { ok: false, reason: "Encomenda não encontrada." };
   const { data: tasks } = await supa.from("production_tasks").select("status").eq("order_id", orderId);
   if ((tasks ?? []).some((t) => t.status !== "pendente")) return { ok: false, reason: "Já há etapas iniciadas: não é possível trocar o roteiro." };

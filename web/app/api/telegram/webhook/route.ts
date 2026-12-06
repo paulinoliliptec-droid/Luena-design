@@ -3,7 +3,7 @@ import { withInteractiveChat } from "@/lib/tg-outbox";
 import { serviceClient } from "@/lib/staff-auth";
 import { decideProof, parseCallback, telegramWebhookSecret, tgCall } from "@/lib/payments";
 import { parseEscCallback, updateEscalation } from "@/lib/escalations";
-import { afterProofValidated, parseFee, parseOrderCallback, setDeliveryFee, setOrderStatus } from "@/lib/orders";
+import { afterProofValidated, decideProvisional, parseFee, parseOrderCallback, setDeliveryFee, setOrderStatus } from "@/lib/orders";
 import { kzFmt } from "@/lib/payments";
 import { actOnTask, parseTaskCallback, tgMayAct } from "@/lib/production";
 
@@ -97,6 +97,21 @@ async function handle(req: Request) {
 
     // Botões das encomendas: Em produção / Pronta (produção ou admin) e Entregue (admin).
     const ordAction = parseOrderCallback(cq.data);
+    // Encomenda provisória: só quem valida pagamentos (administração) pode validar ou recusar.
+    if (ordAction && (ordAction.action === "val" || ordAction.action === "rej") && typeof from?.id === "number") {
+      const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_payments").eq("chat_id", from.id).maybeSingle();
+      if (!who || who.status !== "approved" || !who.notify_payments) { await answer("Sem permissão para validar encomendas."); return new Response("ok"); }
+      const actor = `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`;
+      const r = await decideProvisional(supa, ordAction.id, ordAction.action === "val", actor, origin);
+      await answer(!r.ok ? r.reason : ordAction.action === "val" ? `${r.order.code} validada. Envie os dados de pagamento ao cliente.` : `${r.order.code} recusada.`);
+      if (r.ok && cq.message) {
+        const rows = r.waLink ? [[{ text: "📲 Enviar dados de pagamento ao cliente", url: r.waLink }]] : [];
+        await tgCall("editMessageReplyMarkup", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, reply_markup: { inline_keyboard: rows } });
+        await tgCall("sendMessage", { chat_id: cq.message.chat.id, parse_mode: "HTML", reply_parameters: { message_id: cq.message.message_id, allow_sending_without_reply: true },
+          text: ordAction.action === "val" ? `✅ <b>${r.order.code}</b> validada por ${actor}. Está a aguardar pagamento.${r.waLink ? " Carregue em «Enviar dados de pagamento ao cliente»." : " O cliente não tem número de WhatsApp: avise-o por outro meio."}` : `❌ <b>${r.order.code}</b> recusada por ${actor}.` });
+      }
+      return new Response("ok");
+    }
     if (ordAction && typeof from?.id === "number") {
       const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_payments, notify_production").eq("chat_id", from.id).maybeSingle();
       const allowed = who && who.status === "approved" && (who.notify_payments || (who.notify_production && ordAction.action !== "done"));

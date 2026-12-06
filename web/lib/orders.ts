@@ -1,4 +1,7 @@
-// Encomendas: nascem quando o pagamento é validado; o cliente recebe o código e acompanha no site.
+// Encomendas. Dois caminhos:
+//  1) Proposta visual aprovada pelo cliente → encomenda PROVISÓRIA (a administração valida) → a aguardar pagamento →
+//     comprovativo validado → produção. Nunca vai para produção sem pagamento validado.
+//  2) Produto normal: a encomenda nasce quando o pagamento é validado.
 import { randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, kzFmt, tgCall, type Proof } from "./payments.ts";
@@ -8,6 +11,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem 0/O/1/I para não confundir
 export const PICKUP_TEXT = "Pode levantar na Luena Design: Luanda, Bairro Mártires de Kifangondo, Rua Nº 1, na rua da Clínica do Exército.";
 export const STATUS_LABEL: Record<string, string> = {
+  provisoria: "Provisória — a validar", aguarda_pagamento: "Validada — a aguardar pagamento",
   pagamento_validado: "Pagamento confirmado", em_producao: "Em produção", pronta: "Pronta", entregue: "Entregue", cancelada: "Cancelada",
 };
 
@@ -15,6 +19,8 @@ export type Order = {
   id: number; code: string; proof_id: number | null; customer_id: string | null; customer_ref: string | null; customer_name: string | null;
   summary: string | null; department: string | null; status: string; delivery_method: "levantamento" | "domicilio";
   delivery_address: string | null; delivery_fee_kz: number | null; paid_kz: number | null; notifications: unknown[]; created_at: string;
+  creative_id?: number | null; estimate_kz?: number | null; quantity?: number | null; paid_at?: string | null;
+  validated_by?: string | null; validated_at?: string | null; cancel_reason?: string | null;
 };
 
 export function newOrderCode(): string {
@@ -47,10 +53,11 @@ export function readyMessage(o: Pick<Order, "customer_name" | "code" | "delivery
   return `Olá${name ? ` ${name}` : ""}! A sua encomenda ${o.code} da Luena Design está pronta. ${readyDetails(o)} Acompanhe aqui: ${trackingUrl(origin, o.code)}`;
 }
 
-export function parseOrderCallback(data: unknown): { action: "prod" | "ready" | "done"; id: number } | null {
+export type OrderAction = "prod" | "ready" | "done" | "val" | "rej";
+export function parseOrderCallback(data: unknown): { action: OrderAction; id: number } | null {
   if (typeof data !== "string") return null;
-  const m = /^ord:(prod|ready|done):(\d{1,12})$/.exec(data);
-  return m ? { action: m[1] as "prod" | "ready" | "done", id: Number(m[2]) } : null;
+  const m = /^ord:(prod|ready|done|val|rej):(\d{1,12})$/.exec(data);
+  return m ? { action: m[1] as OrderAction, id: Number(m[2]) } : null;
 }
 /** Valor da taxa escrito pelo admin no Telegram: "5000", "5.000 Kz", "5 000". */
 export function parseFee(text: unknown): number | null {
@@ -76,19 +83,36 @@ async function adminRecipients(supa: SupabaseClient): Promise<number[]> {
 export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & { delivery_method?: string | null; delivery_address?: string | null }, origin: string, actor: string): Promise<Order | null> {
   const { data: existing } = await supa.from("orders").select("*").eq("proof_id", proof.id).maybeSingle();
   if (existing) return existing as Order;
+  const now = new Date().toISOString();
   let order: Order | null = null;
+  // Se o cliente tem uma encomenda provisória ou validada à espera de pagamento, o comprovativo é dessa encomenda.
+  const waiting = await awaitingOrderFor(supa, proof.customer_ref);
+  if (waiting) {
+    const { data } = await supa.from("orders").update({
+      proof_id: proof.id, status: "pagamento_validado", paid_kz: proof.amount_kz, paid_at: now,
+      ...(proof.delivery_method === "domicilio" ? { delivery_method: "domicilio", delivery_address: proof.delivery_address ?? waiting.delivery_address } : {}),
+      ...(waiting.department ? {} : { department: proof.department }),
+      ...(waiting.status === "provisoria" ? { validated_by: actor.slice(0, 120), validated_at: now } : {}),
+    }).eq("id", waiting.id).in("status", ["provisoria", "aguarda_pagamento"]).is("proof_id", null).select("*").maybeSingle();
+    if (data) {
+      order = data as Order;
+      await supa.from("order_events").insert({ order_id: order.id, status: "pagamento_validado", actor, note: waiting.status === "provisoria" ? "Validada ao validar o pagamento." : null });
+      await supa.from("audit_logs").insert({ actor, action: "order.paid", target: order.code, details: { proof: proof.id, from: waiting.status } });
+    }
+  }
   for (let attempt = 0; attempt < 5 && !order; attempt++) {
     const { data, error } = await supa.from("orders").insert({
       code: newOrderCode(), proof_id: proof.id, customer_id: proof.customer_id, customer_ref: proof.customer_ref,
       customer_name: proof.customer_name, summary: proof.order_summary, department: proof.department,
       delivery_method: proof.delivery_method === "domicilio" ? "domicilio" : "levantamento",
-      delivery_address: proof.delivery_address ?? null, paid_kz: proof.amount_kz,
+      delivery_address: proof.delivery_address ?? null, paid_kz: proof.amount_kz, paid_at: now,
     }).select("*").single();
-    if (data) order = data as Order;
-    else if (error && !/duplicate|unique/i.test(error.message)) throw new Error(`orders: ${error.message}`);
+    if (data) {
+      order = data as Order;
+      await supa.from("order_events").insert({ order_id: order.id, status: "pagamento_validado", actor });
+    } else if (error && !/duplicate|unique/i.test(error.message)) throw new Error(`orders: ${error.message}`);
   }
   if (!order) return null;
-  await supa.from("order_events").insert({ order_id: order.id, status: "pagamento_validado", actor });
   if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: `Encomenda ${order.code} criada (pagamento validado).` });
 
   // Cliente: pagamento confirmado + link de acompanhamento. {{1}} nome, {{2}} código, {{3}} link
@@ -210,4 +234,57 @@ export async function afterProofValidated(supa: SupabaseClient, proof: Proof, or
     await tgCall("sendMessage", { chat_id: m.chat_id, text: info, parse_mode: "HTML", reply_markup: { inline_keyboard: rows }, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   }
   return { order, productionNotified: sent.filter(Boolean).length };
+}
+
+/** A encomenda (provisória ou validada) que espera pagamento deste cliente, a mais recente. */
+export async function awaitingOrderFor(supa: SupabaseClient, customerRef: string | null): Promise<Order | null> {
+  if (!customerRef) return null;
+  const { data } = await supa.from("orders").select("*").eq("customer_ref", customerRef).in("status", ["provisoria", "aguarda_pagamento"])
+    .is("proof_id", null).order("created_at", { ascending: false }).limit(1);
+  return (data?.[0] as Order) ?? null;
+}
+
+export function validationKeyboard(o: Pick<Order, "id">) {
+  return { inline_keyboard: [[{ text: "✅ Validar encomenda", callback_data: `ord:val:${o.id}` }, { text: "❌ Recusar", callback_data: `ord:rej:${o.id}` }]] };
+}
+
+/** Resumo para a administração validar a encomenda provisória (Telegram e portal). */
+export function provisionalText(o: Order, extra: { product?: string | null; unitPrice?: number | null; priceText?: string | null; notes?: string | null; creativeId?: number | null }): string {
+  return [
+    `🟡 <b>Encomenda provisória ${o.code} — validar</b>`,
+    `Cliente: ${esc(o.customer_name ?? "—")}${o.customer_ref ? ` (${esc(o.customer_ref)})` : ""}`,
+    extra.product ? `Produto: <b>${esc(extra.product)}</b>` : null,
+    o.quantity ? `Quantidade: <b>${o.quantity}</b>` : `Quantidade: por confirmar`,
+    o.summary ? `Especificações: ${esc(o.summary.slice(0, 600))}` : null,
+    extra.notes ? `Notas do cliente: ${esc(extra.notes.slice(0, 300))}` : null,
+    extra.priceText ? `Preço de tabela: ${esc(extra.priceText)}` : `Preço de tabela: sem preço fixo (orçamento à medida)`,
+    o.estimate_kz != null ? `Valor estimado: <b>${kzFmt(o.estimate_kz)}</b>${extra.unitPrice ? ` (${kzFmt(extra.unitPrice)} × ${o.quantity})` : ""}` : null,
+    extra.creativeId ? `Proposta visual aprovada: Criativo #${extra.creativeId} (imagem acima; portal → Criativos)` : null,
+    `\nA encomenda <b>não vai para produção</b> sem validação e sem pagamento validado.`,
+    `👉 <b>Validar</b>: confirme preço, quantidades e prazo; depois o cliente recebe os dados de pagamento.`,
+  ].filter(Boolean).join("\n");
+}
+
+export function awaitingPaymentMessage(o: Pick<Order, "customer_name" | "code" | "estimate_kz">, origin: string): string {
+  const name = (o.customer_name ?? "").split(" ")[0];
+  return `Olá${name ? ` ${name}` : ""}! A Luena Design validou a sua encomenda ${o.code}${o.estimate_kz != null ? ` no valor de ${kzFmt(o.estimate_kz)}` : ""}. Para avançarmos para a produção, faça a transferência para o Banco BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149, e envie o comprovativo neste WhatsApp. Acompanhe aqui: ${trackingUrl(origin, o.code)}`;
+}
+
+/** Administração valida (→ a aguardar pagamento) ou recusa (→ cancelada) a encomenda provisória. */
+export async function decideProvisional(supa: SupabaseClient, id: number, approve: boolean, actor: string, origin: string, opts: { estimate?: number | null; reason?: string | null } = {}):
+  Promise<{ ok: true; order: Order; waLink: string | null } | { ok: false; reason: string }> {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = approve
+    ? { status: "aguarda_pagamento", validated_by: actor.slice(0, 120), validated_at: now, ...(opts.estimate != null ? { estimate_kz: opts.estimate } : {}) }
+    : { status: "cancelada", cancel_reason: (opts.reason ?? "Recusada na validação").slice(0, 300) };
+  const { data } = await supa.from("orders").update(patch).eq("id", id).eq("status", "provisoria").select("*").maybeSingle();
+  if (!data) {
+    const { data: cur } = await supa.from("orders").select("status, code").eq("id", id).maybeSingle();
+    return { ok: false, reason: cur ? `A encomenda ${cur.code} já está «${STATUS_LABEL[cur.status] ?? cur.status}».` : "Encomenda não encontrada." };
+  }
+  const order = data as Order;
+  await supa.from("order_events").insert({ order_id: order.id, status: approve ? "aguarda_pagamento" : "cancelada", actor, note: approve ? null : order.cancel_reason });
+  await supa.from("audit_logs").insert({ actor, action: approve ? "order.validated" : "order.rejected", target: order.code, details: { estimate: order.estimate_kz ?? null, reason: order.cancel_reason ?? null } });
+  if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: approve ? `Encomenda ${order.code} validada; a aguardar pagamento.` : `Encomenda provisória ${order.code} recusada.` });
+  return { ok: true, order, waLink: approve ? clientWaLink(order.customer_ref, awaitingPaymentMessage(order, origin)) : null };
 }

@@ -102,8 +102,9 @@ export async function POST(req: Request) {
     return Response.json({ ok: true });
   }
   if (b.action === "generate") {
-    const { data: o } = await supa.from("orders").select("id, created_at, quantity").eq("id", Number(b.order_id)).maybeSingle();
+    const { data: o } = await supa.from("orders").select("id, created_at, quantity, paid_at, status").eq("id", Number(b.order_id)).maybeSingle();
     if (!o) return bad("encomenda não encontrada", 404);
+    if (o.status !== "pagamento_validado" && o.status !== "em_producao") return bad("Só encomendas com pagamento validado entram em produção.", 409);
     const { count } = await supa.from("production_tasks").select("id", { count: "exact", head: true }).eq("order_id", o.id);
     if (count) return bad("A encomenda já tem etapas.", 409);
     const tasks = await createTasks(supa, o as any, b.route_id ? Number(b.route_id) : null);
