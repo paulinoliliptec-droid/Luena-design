@@ -4,7 +4,7 @@
 
 **Plataforma Luena Design: agente comercial, portal da equipa e Telegram**
 
-Versão 2.1 · 6 de Dezembro de 2026
+Versão 2.2 · 6 de Dezembro de 2026
 
 Este manual explica, em palavras simples, como usar a plataforma da Luena Design. Está dividido por partes: há uma parte para **todos os funcionários** e outra só para a **administração**. Leia apenas a parte que lhe diz respeito.
 
@@ -206,6 +206,8 @@ O menu da administração está dividido em **áreas**. No **Início** há um ca
 
 **Catálogo e preços.** Os produtos e preços que o agente usa. Quando muda um preço aqui, o agente passa a usá-lo na conversa seguinte. Para um preço que só deve valer a partir de um dia (por exemplo, o início do mês), preencha **Entra em vigor** com essa data: até lá o agente continua a usar o preço actual, e nesse dia, à meia-noite, o preço muda sozinho. Os preços à espera aparecem em **Preços agendados**, onde podem ser cancelados. Cada mudança fica no **Histórico de preços**. Pode marcar um produto como **Orçamento à medida (sem preço fixo)** ou desligá-lo (**Activo**). Também se juntam aqui as **imagens de referência** de cada produto, usadas nos criativos.
 
+**Custo previsto por unidade.** Ao editar um produto, escreva quanto custa fazer uma peça (materiais e mão-de-obra). Este valor só a administração vê: o agente e os clientes nunca o vêem. Serve para calcular a **margem estimada** de cada encomenda, e a lista de produtos mostra a margem prevista em percentagem.
+
 **Consultores.** Os números das pessoas que atendem os casos difíceis. Quando o agente passa um caso, chega o aviso 🔴 no Telegram com o resumo e o número do cliente. Quem pega no caso carrega em **Eu trato** e, no fim, em **Resolvido**.
 
 ## 5.2 Encomendas e produção
@@ -277,7 +279,14 @@ Os aportes e reembolsos entram também nos movimentos da empresa.
 
 **Comprovativos.** A lista dos comprovativos enviados pelos clientes. Filtre "Por validar", veja a imagem, **confirme no BAI** e carregue em **Validar pagamento** ou **Rejeitar** (com o motivo). Validar aqui ou no Telegram é a mesma coisa.
 
-**Relatórios.** Encomendas do mês, tempos de produção, materiais e mão-de-obra, e margem estimada por encomenda. **Exportar CSV** descarrega os dados.
+**Relatórios.** Encomendas do mês, tempos de produção, materiais e mão-de-obra, e as margens de cada encomenda. **Exportar CSV** descarrega os dados.
+
+**Margem estimada e margem real.** Cada encomenda tem duas margens:
+
+- **Estimada:** o valor pago (ou o valor validado) menos o custo previsto do produto vezes a quantidade. É calculada sozinha enquanto a encomenda está provisória, à espera de pagamento ou paga. Quando a produção começa, fica fixa, para se poder comparar no fim.
+- **Real:** fecha-se sozinha quando a encomenda é marcada como **entregue**. Conta os materiais consumidos, o tempo das etapas e os outros custos registados (transporte, horas extra, serviços externos).
+
+Em **Materiais → Custo e margem por encomenda** vê as duas lado a lado e a diferença: um valor negativo quer dizer que custou mais do que o previsto. Se a encomenda não veio de uma proposta visual, escolha aí o **produto do catálogo** e a quantidade, para haver estimativa. Se juntar um custo depois da entrega, carregue em **Recalcular margem real**. O relatório do Telegram também mostra a margem real das encomendas entregues no período.
 
 ## 5.4 Logística
 
@@ -414,6 +423,7 @@ Peça ao cliente para enviar a foto ou o PDF do comprovativo na mesma conversa d
 
 | Versão | Data | O que mudou |
 |---|---|---|
+| 2.2 | 06/12/2026 | Margem estimada e margem real por encomenda; custo previsto por produto no Catálogo; categorias de outros custos. |
 | 2.1 | 06/12/2026 | Encomenda provisória (proposta aprovada → validar → aguardar pagamento → produção); fotografias nas etapas de produção; preços com data de entrada em vigor; limite de tentativas no acompanhamento. |
 | 2.0 | 06/12/2026 | Painel organizado por áreas; produção por etapas e secções; encomendas com código e acompanhamento no site; catálogo, criativos e consultores; **Finanças** (comprovativos automáticos, lançamentos, facturas, extracto, a receber e a pagar, investidores); **Logística** (fornecedores, compras em trânsito, stock); horário e avisos fora do horário; relatórios automáticos no Telegram; Observabilidade (erros e custos); link de acesso que não expira. |
 | 1.0 | 06/12/2026 | Primeira versão: entrar no portal, ponto e assiduidade, remuneração, Telegram, comprovativos de pagamento, administração (conversas, clientes, pipeline, pagamentos, equipa, salários, feriados), agente comercial e percurso de uma encomenda. |
