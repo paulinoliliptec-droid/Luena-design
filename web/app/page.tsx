@@ -134,7 +134,7 @@ export default function Home() {
             <div className="sec-head">
               <p className="eyebrow">Acompanhar encomenda</p>
               <h2>Veja em que fase está a sua encomenda</h2>
-              <p className="lead">Depois de confirmarmos o pagamento, recebe no WhatsApp um código (LD-XXXXXX). Escreva-o aqui para ver cada etapa da produção e a data prevista.</p>
+              <p className="lead">Depois de confirmarmos o pagamento, recebe no WhatsApp um código (<span className="nowrap">LD-XXXXXX</span>). Escreva-o aqui para ver cada etapa da produção e a data prevista.</p>
             </div>
             <form action="/encomenda" method="get" className="track-form track-land-form" role="search" aria-label="Acompanhar encomenda">
               <label htmlFor="codigo" className="sr-only">Código da encomenda</label>
