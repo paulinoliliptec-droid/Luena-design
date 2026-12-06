@@ -51,23 +51,30 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
         <section className="track-card">
           <p className="track-code">Encomenda <strong>{t.code}</strong>{t.first_name ? ` · ${t.first_name}` : ""}</p>
           {t.summary && <p className="track-summary">{t.summary}</p>}
-          {t.due_date && !t.ready_at && <p className="track-due">📅 Data prevista para ficar pronta: <strong>{t.due_date.split("-").reverse().join("/")}</strong></p>}
+          {t.due_date && !t.ready_at && t.status !== "cancelada" && <p className="track-due">📅 Data prevista para ficar pronta: <strong>{t.due_date.split("-").reverse().join("/")}</strong></p>}
+          {t.status === "cancelada" && <p className="track-alert" role="status">Esta encomenda foi cancelada. Se tiver dúvidas, fale connosco no WhatsApp.</p>}
           <ol className="track-steps">
-            {STEPS.map((x, i) => (
-              <li key={x.s} className={i < current ? "done" : i === current ? "now" : ""}>
-                <span className="dot" aria-hidden="true">{i <= current ? "✓" : i + 1}</span>
-                <div><strong>{x.l}</strong>{reached.get(x.s) ? <small> · {fmt(reached.get(x.s)!)}</small> : null}<p>{x.d}</p>
-                  {x.s === "em_producao" && stages.length > 0 && (
-                    <>
-                      <p><b>{done} de {stages.length} etapas concluídas</b>{running ? ` · agora: ${running.label}` : ""}</p>
-                      <ol className="track-stages" aria-label="Etapas da produção">
-                        {stages.map((st, j) => <li key={j} className={`ts-${st.status}`} title={st.finished_at ? `Concluída a ${fmt(st.finished_at)}` : st.started_at ? `Iniciada a ${fmt(st.started_at)}` : "Por iniciar"}>{st.status === "concluida" ? "✓ " : st.status === "em_curso" ? "▶ " : ""}{st.label}</li>)}
-                      </ol>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
+            {STEPS.map((x, i) => {
+              const isDone = i < current || (i === current && x.s !== "em_producao");
+              return (
+                <li key={x.s} className={isDone ? "done" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
+                  <span className="dot" aria-hidden="true">{isDone ? "✓" : i + 1}</span>
+                  <div className="track-step-body">
+                    <strong>{x.l}</strong>{reached.get(x.s) ? <small> · {fmt(reached.get(x.s)!)}</small> : null}
+                    <p>{x.d}</p>
+                    {x.s === "em_producao" && stages.length > 0 && (
+                      <div className="track-progress">
+                        <p><b>{done} de {stages.length} etapas concluídas</b>{running ? ` · agora: ${running.label}` : ""}</p>
+                        <div className="track-bar" role="progressbar" aria-valuemin={0} aria-valuemax={stages.length} aria-valuenow={done} aria-label="Progresso da produção"><span style={{ width: `${Math.round((done / stages.length) * 100)}%` }} /></div>
+                        <ol className="track-stages" aria-label="Etapas da produção">
+                          {stages.map((st, j) => <li key={j} className={`ts-${st.status}`} title={st.finished_at ? `Concluída a ${fmt(st.finished_at)}` : st.started_at ? `Iniciada a ${fmt(st.started_at)}` : "Por iniciar"}>{st.status === "concluida" ? "✓ " : st.status === "em_curso" ? "▶ " : ""}{st.label}</li>)}
+                        </ol>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ol>
           <p className="track-delivery">
             {t.delivery_method === "domicilio"
