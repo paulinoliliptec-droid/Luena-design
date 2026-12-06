@@ -1,4 +1,5 @@
 // Avisos informativos pelo Telegram (@LuenaD_bot). Só envia; não aceita comandos.
+import { maybeQueue } from "./tg-outbox.ts";
 // Destinatários e o que cada um recebe ficam na tabela telegram_recipients (geridos pelo admin no portal).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MappedConversation } from "./conversations";
@@ -45,6 +46,7 @@ export function formatAlert(c: MappedConversation, portalUrl: string): string {
 }
 
 async function sendTo(token: string, chat: string | number, text: string): Promise<boolean> {
+  if (await maybeQueue("sendMessage", { chat_id: Number(chat), text, parse_mode: "HTML", disable_web_page_preview: true })) return true;
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",

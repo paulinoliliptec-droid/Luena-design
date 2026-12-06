@@ -111,9 +111,12 @@ export function productionText(p: Proof): string {
 }
 
 // ---------------- Telegram ----------------
+import { maybeQueue } from "./tg-outbox.ts";
 async function tg(method: string, body: Record<string, unknown> | FormData): Promise<any> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return null;
+  // Fora do horário, os avisos novos para a equipa ficam na fila (saem no dia útil seguinte).
+  if (await maybeQueue(method, body)) return null;
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",

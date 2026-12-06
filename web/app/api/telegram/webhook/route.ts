@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { withInteractiveChat } from "@/lib/tg-outbox";
 import { serviceClient } from "@/lib/staff-auth";
 import { decideProof, parseCallback, telegramWebhookSecret, tgCall } from "@/lib/payments";
 import { parseEscCallback, updateEscalation } from "@/lib/escalations";
@@ -19,6 +20,13 @@ function authorized(req: Request, token: string): boolean {
 }
 
 export async function POST(req: Request) {
+  // Quem está a usar o bot agora recebe as respostas logo, mesmo fora do horário; avisos para os outros ficam na fila.
+  const u: any = await req.clone().json().catch(() => ({}));
+  const active = u?.callback_query?.message?.chat?.id ?? u?.message?.chat?.id ?? null;
+  return withInteractiveChat(typeof active === "number" ? active : null, () => handle(req));
+}
+
+async function handle(req: Request) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !authorized(req, token)) return new Response("Não autorizado", { status: 401 });
   const supa = serviceClient();

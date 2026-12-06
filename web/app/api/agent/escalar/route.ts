@@ -3,6 +3,7 @@ import { serviceClient } from "@/lib/staff-auth";
 import { DEPT_LABEL } from "@/lib/payments";
 import { REASONS, registerEscalation } from "@/lib/escalations";
 
+import { agentHoursNote } from "@/lib/off-hours";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
     });
     return Response.json({
       ok: true,
+      aviso_horario: await agentHoursNote(supa),
       message: r.duplicate
         ? "Este caso já foi passado a um consultor, que vai entrar em contacto em breve."
         : "Caso passado a um consultor da Luena Design. Diz ao cliente que um consultor vai ligar-lhe ou responder por este número em breve, e pergunta se prefere ser contactado por chamada ou por mensagem.",

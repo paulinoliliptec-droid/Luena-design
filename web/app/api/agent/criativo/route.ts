@@ -2,6 +2,7 @@ import { serviceClient } from "@/lib/staff-auth";
 import { createCreative } from "@/lib/creatives";
 import { toolAuthorized } from "@/lib/tool-auth";
 
+import { agentHoursNote } from "@/lib/off-hours";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 150;
@@ -24,9 +25,10 @@ export async function POST(req: Request) {
       fileIds: Array.isArray(b.file_ids) ? b.file_ids.filter((x): x is string => typeof x === "string" && /^[\w-]{1,80}$/.test(x)) : [],
       callerId: str(b.caller_id, 64), customerName: str(b.nome_cliente, 120), product: str(b.produto, 120), brief,
     }, new URL(req.url).origin);
+    const aviso_horario = await agentHoursNote(supa);
     return Response.json(r.generated
-      ? { ok: true, pedido_id: r.id, imagem_url: r.imageUrl, message: `Proposta pronta (pedido ${r.id}). Envia a imagem ao cliente (imagem_url) e pergunta se aprova ou se quer alterações. Diz que é uma proposta visual e que a equipa prepara o ficheiro final.` }
-      : { ok: true, pedido_id: r.id, imagem_url: null, message: `Pedido de criativo registado (n.º ${r.id}). Diz ao cliente apenas que o pedido foi registado e que a equipa vai preparar a proposta e enviá-la em breve.` });
+      ? { ok: true, aviso_horario, pedido_id: r.id, imagem_url: r.imageUrl, message: `Proposta pronta (pedido ${r.id}). Envia a imagem ao cliente (imagem_url) e pergunta se aprova ou se quer alterações. Diz que é uma proposta visual e que a equipa prepara o ficheiro final.` }
+      : { ok: true, aviso_horario, pedido_id: r.id, imagem_url: null, message: `Pedido de criativo registado (n.º ${r.id}). Diz ao cliente apenas que o pedido foi registado e que a equipa vai preparar a proposta e enviá-la em breve.` });
   } catch (e) {
     console.error("criativo:", e instanceof Error ? e.message : e);
     return Response.json({ ok: false, message: "Pedido registado. A equipa vai preparar a proposta e enviá-la em breve." });

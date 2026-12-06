@@ -401,6 +401,7 @@ export function Equipa({ sb, me }: { sb: SupabaseClient; me: { id: string } }) {
                 <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "perfil" ? "Perfil e horário" : v === "ponto" ? "Assiduidade" : "Remuneração"}</button>
               ))}
             </div>
+            {view === "perfil" && <AccessLink key={`al-${p.user_id}`} sb={sb} userId={p.user_id} name={p.full_name ?? p.email ?? ""} />}
             {view === "perfil" && <PerfilForm key={p.user_id} sb={sb} p={p} isSelf={p.user_id === me.id} saved={load} />}
             {view === "ponto" && <Assiduidade key={p.user_id} sb={sb} userId={p.user_id} me={me} canClock={false} adminTools />}
             {view === "salario" && <Remuneracao key={p.user_id} sb={sb} userId={p.user_id} />}
@@ -550,5 +551,32 @@ function Feriados({ sb }: { sb: SupabaseClient }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+// Link de acesso de uso único e sem prazo (para quem perdeu o email ou deixou expirar o convite).
+function AccessLink({ sb, userId, name }: { sb: SupabaseClient; userId: string; name: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function gen() {
+    if (!confirm(`Gerar um link de acesso para ${name}? Os links anteriores por usar deixam de funcionar.`)) return;
+    setBusy(true); setErr(null);
+    const r = await api(sb, "/api/equipa", { action: "access_link", user_id: userId });
+    setBusy(false);
+    if (r.ok) setUrl(r.data.url); else setErr(r.data.error ?? "Não foi possível gerar o link.");
+  }
+  return (
+    <div className="rh-pad" style={{ display: "grid", gap: 8 }}>
+      <div className="esc-actions"><button className="btn btn-sm" onClick={gen} disabled={busy}>{busy ? "A gerar…" : "Gerar link de acesso"}</button><small>Uso único, sem prazo. Serve para definir ou repor a palavra-passe.</small></div>
+      {err && <p className="auth-error">{err}</p>}
+      {url && (
+        <div className="esc-actions">
+          <input readOnly value={url} onFocus={(e) => e.currentTarget.select()} style={{ flex: 1, minWidth: 0 }} />
+          <button className="btn btn-sm" onClick={() => navigator.clipboard.writeText(url)}>Copiar</button>
+          <a className="btn btn-sm btn-wa" target="_blank" rel="noopener" href={`https://wa.me/?text=${encodeURIComponent(`Olá ${name}, este é o seu link para entrar no portal da Luena Design e definir a palavra-passe (só funciona uma vez): ${url}`)}`}>Enviar por WhatsApp</a>
+        </div>
+      )}
+    </div>
   );
 }

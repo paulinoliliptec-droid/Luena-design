@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { serviceClient } from "@/lib/staff-auth";
 import { AGENT_RULES, catalogForAgent, type Product } from "@/lib/catalog";
 
+import { agentHoursNote } from "@/lib/off-hours";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ async function handle(req: Request) {
   if (!supa) return Response.json({ catalogo: "Catálogo indisponível: diz ao cliente que o consultor confirma os preços." });
   const { data, error } = await supa.from("catalog_products").select("*").eq("active", true).order("sort").order("name");
   if (error) return Response.json({ catalogo: "Catálogo indisponível: diz ao cliente que o consultor confirma os preços." });
-  return Response.json({ catalogo: catalogForAgent((data ?? []) as Product[]), regras: AGENT_RULES });
+  return Response.json({ catalogo: catalogForAgent((data ?? []) as Product[]), regras: AGENT_RULES, aviso_horario: await agentHoursNote(supa) });
 }
 export const GET = handle;
 export const POST = handle;

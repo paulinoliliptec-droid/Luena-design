@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { serviceClient } from "@/lib/staff-auth";
 import { holderMatches, ibanMatches, parseKz, registerProof, DEPT_LABEL } from "@/lib/payments";
 
+import { agentHoursNote } from "@/lib/off-hours";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -57,6 +58,7 @@ export async function POST(req: Request) {
     const wrongDest = ibanMatches(b.iban_destino) === false || holderMatches(b.titular_destino) === false;
     return Response.json({
       ok: true,
+      aviso_horario: await agentHoursNote(supa),
       message: wrongDest && !r.duplicate
         ? `Comprovativo registado (n.º ${r.id}), mas o destino não parece ser a conta da Luena Design (BAI, 0040 0000 6111 5727 10149). Avisa o cliente com simpatia que um consultor vai verificar, e repete os dados correctos da conta.`
         : r.duplicate

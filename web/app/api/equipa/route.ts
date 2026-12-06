@@ -1,4 +1,5 @@
 import { staffFromRequest } from "@/lib/staff-auth";
+import { createAccessLink } from "@/lib/access-links";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,6 +49,14 @@ export async function POST(req: Request) {
     if (error) return Response.json({ error: "Conta criada, mas falhou o perfil." }, { status: 500 });
     await supa.from("audit_logs").insert({ actor: user.email ?? user.id, action: "staff.invite", target: email, details: { role, department } });
     return Response.json({ ok: true, user_id: userId });
+  }
+
+  if (body.action === "access_link") {
+    const { data: p } = await supa.from("staff_profiles").select("user_id, email").eq("user_id", String(body.user_id ?? "")).maybeSingle();
+    if (!p?.email) return Response.json({ error: "Funcionário não encontrado." }, { status: 404 });
+    const url = await createAccessLink(supa, p.user_id, p.email, user.email ?? user.id, new URL(req.url).origin);
+    await supa.from("audit_logs").insert({ actor: user.email ?? user.id, action: "staff.access_link", target: p.email, details: {} });
+    return Response.json({ ok: true, url });
   }
 
   return Response.json({ error: "acção desconhecida" }, { status: 400 });
