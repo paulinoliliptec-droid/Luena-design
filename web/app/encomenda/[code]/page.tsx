@@ -35,7 +35,8 @@ async function load(code: string): Promise<Track | null | "bloqueado"> {
   const hash = svc ? ipHash(clientIp(await headers()), process.env.CRON_SECRET ?? "luena") : null;
   if (svc && hash && isBlocked(await recentFails(svc, hash))) return "bloqueado";
   if (!/^LD-[A-Z0-9]{6}$/i.test(code)) { if (svc && hash) await recordAttempt(svc, hash, false); return null; }
-  const sb = createClient(url, key, { auth: { persistSession: false } });
+  // A função track_order só pode ser chamada pelo servidor (o acesso público directo foi retirado), para o limite valer sempre.
+  const sb = svc ?? createClient(url, key, { auth: { persistSession: false } });
   const { data } = await sb.rpc("track_order", { p_code: code });
   if (svc && hash) await recordAttempt(svc, hash, Boolean(data));
   return (data as Track) ?? null;
