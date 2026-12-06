@@ -46,8 +46,8 @@ async function api(sb: SupabaseClient, path: string, body: unknown): Promise<{ o
 }
 
 // ---------------- Gráfico de barras (SVG simples, sem bibliotecas) ----------------
-type Bar = { label: string; segments: { value: number; color: string; name: string }[]; title?: string };
-function BarChart({ bars, height = 180, format, refLine }: { bars: Bar[]; height?: number; format: (n: number) => string; refLine?: { value: number; label: string } }) {
+export type Bar = { label: string; segments: { value: number; color: string; name: string }[]; title?: string };
+export function BarChart({ bars, height = 180, format, refLine }: { bars: Bar[]; height?: number; format: (n: number) => string; refLine?: { value: number; label: string } }) {
   const max = Math.max(1, refLine?.value ?? 0, ...bars.map((b) => b.segments.reduce((s, x) => s + x.value, 0))) * 1.1;
   const W = Math.max(320, bars.length * 26), H = height, pad = { l: 8, r: 8, t: 10, b: 22 };
   const bw = (W - pad.l - pad.r) / bars.length;

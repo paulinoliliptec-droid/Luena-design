@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 type P = {
   id?: number; name: string; category: string | null; description: string | null; unit: string;
   price_kz: number | null; bulk_min_qty: number | null; bulk_price_kz: number | null; quote_only: boolean;
-  agent_notes: string | null; active: boolean; sort: number; updated_at?: string; updated_by?: string | null; reference_paths?: string[];
+  agent_notes: string | null; active: boolean; sort: number; route_id?: number | null; updated_at?: string; updated_by?: string | null; reference_paths?: string[];
 };
 type H = { id: number; product_name: string; old_price_kz: number | null; new_price_kz: number | null; old_bulk_price_kz: number | null; new_bulk_price_kz: number | null; changed_by: string | null; changed_at: string };
 const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
@@ -18,6 +18,8 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
   const [edit, setEdit] = useState<P | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [routes, setRoutes] = useState<{ id: number; name: string }[]>([]);
+  useEffect(() => { sb.from("production_routes").select("id, name").eq("active", true).order("id").then(({ data }) => setRoutes(data ?? [])); }, [sb]);
 
   const load = useCallback(async () => {
     const [{ data: p }, { data: h }] = await Promise.all([
@@ -71,6 +73,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
             )}
             <label>Descrição (o agente pode dizer ao cliente)<input value={edit.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
             <label>Notas para o agente (o que perguntar, limitações)<input value={edit.agent_notes ?? ""} onChange={(e) => set("agent_notes", e.target.value)} /></label>
+            <label>Roteiro de produção (etapas por que passa)<select value={edit.route_id ?? ""} onChange={(e) => setEdit({ ...edit, route_id: e.target.value ? Number(e.target.value) : null })}><option value="">O pré-definido</option>{routes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
             {edit.id ? <Referencias sb={sb} productId={edit.id} paths={edit.reference_paths ?? []} onChange={(paths) => { setEdit({ ...edit, reference_paths: paths }); load(); }} /> : <p className="staff-note">Guarde o produto primeiro para poder juntar imagens de referência.</p>}
             <label className="rh-check"><input type="checkbox" checked={edit.active} onChange={(e) => set("active", e.target.checked)} />Activo (o agente oferece este produto)</label>
             <div className="rh-actions">

@@ -39,6 +39,7 @@ export async function POST(req: Request) {
     description: typeof p.description === "string" ? p.description.trim().slice(0, 400) || null : null,
     agent_notes: typeof p.agent_notes === "string" ? p.agent_notes.trim().slice(0, 400) || null : null,
     unit: typeof p.unit === "string" && p.unit.trim() ? p.unit.trim().slice(0, 30) : "unidade",
+    route_id: Number.isSafeInteger(Number(p.route_id)) && Number(p.route_id) > 0 ? Number(p.route_id) : null,
     active: p.active !== false, sort: Number.isFinite(Number(p.sort)) ? Math.round(Number(p.sort)) : 100,
     updated_by: actor,
   };

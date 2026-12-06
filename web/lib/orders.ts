@@ -181,10 +181,23 @@ export function productionOrderText(o: Order): string {
 export async function afterProofValidated(supa: SupabaseClient, proof: Proof, origin: string, actor: string): Promise<{ order: Order | null; productionNotified: number }> {
   const order = await createOrderFromProof(supa, proof, origin, actor);
   if (!order) return { order: null, productionNotified: 0 };
-  const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
-  const targets = (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department);
-  const text = productionOrderText(order);
-  const sent = await Promise.all(targets.map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", reply_markup: productionKeyboard(order) })));
+  // Produção por etapas: gera o roteiro e avisa a secção da 1.ª etapa (botões Iniciar/Concluir).
+  // Sem roteiro configurado, mantém o aviso antigo (botões Em produção/Pronta).
+  let sent: unknown[] = [];
+  try {
+    const { startProduction } = await import("./production.ts");
+    const p = await startProduction(supa, order);
+    if (p.tasks.length) sent = Array(p.notified).fill(true);
+  } catch (e) { console.error("produção:", e instanceof Error ? e.message : e); }
+  if (!sent.length) {
+    const { count } = await supa.from("production_tasks").select("id", { count: "exact", head: true }).eq("order_id", order.id);
+    if (!count) {
+      const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
+      const targets = (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department);
+      const text = productionOrderText(order);
+      sent = await Promise.all(targets.map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", reply_markup: productionKeyboard(order) })));
+    }
+  }
 
   // Quem recebeu o comprovativo vê o código da encomenda e, sem modelo WhatsApp, o botão para avisar o cliente.
   const autoSent = (order.notifications as { kind: string; ok: boolean }[]).some((n) => n.kind === "pagamento_validado" && n.ok);

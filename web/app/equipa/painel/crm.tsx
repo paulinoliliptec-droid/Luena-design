@@ -358,10 +358,10 @@ export function Pipeline({ sb, me, openCustomer }: { sb: SupabaseClient; me: { i
 // ---------------- Telegram (destinatários dos avisos) ----------------
 type Recipient = {
   chat_id: number; name: string | null; username: string | null; status: "pending" | "approved" | "blocked";
-  notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; notify_payments: boolean; notify_production: boolean;
+  notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; notify_payments: boolean; notify_production: boolean; notify_stock: boolean;
   department: string | null; last_seen_at: string | null;
 };
-const TG_FLAGS = ["notify_conversations", "notify_orders", "notify_handoff", "notify_payments", "notify_production"] as const;
+const TG_FLAGS = ["notify_conversations", "notify_orders", "notify_handoff", "notify_payments", "notify_production", "notify_stock"] as const;
 const TG_DEPTS: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
 const RSTATUS: Record<string, string> = { pending: "Pendente", approved: "Autorizado", blocked: "Bloqueado" };
 
@@ -426,7 +426,7 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
       {msg && <p className="staff-note">{msg}</p>}
       {rows === null ? <p className="staff-intro">A carregar…</p> : (
         <table className="tg-table">
-          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th title="Recebe comprovativos e pode validar/rejeitar">Pagamentos</th><th title="Recebe ordens para iniciar produção">Produção</th><th>Secção</th><th></th></tr></thead>
+          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th title="Recebe comprovativos e pode validar/rejeitar">Pagamentos</th><th title="Recebe as etapas de produção da sua secção (Iniciar/Concluir)">Produção</th><th title="Recebe avisos de stock abaixo do mínimo">Stock</th><th>Secção</th><th></th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.chat_id} className={`tg-${r.status}`}>

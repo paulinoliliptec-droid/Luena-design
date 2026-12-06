@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Montserrat, Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const display = Montserrat({ subsets: ["latin"], weight: ["600", "700", "800"], variable: "--font-display" });
-const body = Inter({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });
+// Fontes alojadas no projecto (variáveis, subconjunto latino): o build não depende do Google Fonts,
+// que falhou duas vezes a 6/12 («Cannot read properties of null») e fez cair um deploy.
+const display = localFont({ src: "./fonts/Montserrat-latin.woff2", weight: "600 800", variable: "--font-display", display: "swap", fallback: ["system-ui", "Arial", "sans-serif"] });
+const body = localFont({ src: "./fonts/Inter-latin.woff2", weight: "400 600", variable: "--font-body", display: "swap", fallback: ["system-ui", "Arial", "sans-serif"] });
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://luena-design.vercel.app"),

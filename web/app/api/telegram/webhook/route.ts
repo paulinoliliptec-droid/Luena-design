@@ -4,6 +4,7 @@ import { decideProof, parseCallback, telegramWebhookSecret, tgCall } from "@/lib
 import { parseEscCallback, updateEscalation } from "@/lib/escalations";
 import { afterProofValidated, parseFee, parseOrderCallback, setDeliveryFee, setOrderStatus } from "@/lib/orders";
 import { kzFmt } from "@/lib/payments";
+import { actOnTask, parseTaskCallback, tgMayAct } from "@/lib/production";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -69,6 +70,20 @@ export async function POST(req: Request) {
       if (!who || who.status !== "approved" || !who.notify_handoff) { await answer("Sem permissão."); return new Response("ok"); }
       const r = await updateEscalation(supa, escAction.id, escAction.action, `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`);
       await answer(r.ok ? (escAction.action === "take" ? "Ficou consigo. Ligue ao cliente." : "Marcado como resolvido.") : r.reason);
+      return new Response("ok");
+    }
+
+    // Botões das etapas de produção: Iniciar / Concluir (produção da secção ou admin).
+    const tskAction = parseTaskCallback(cq.data);
+    if (tskAction && typeof from?.id === "number") {
+      const [{ data: who }, { data: task }] = await Promise.all([
+        supa.from("telegram_recipients").select("name, status, notify_payments, notify_production, department").eq("chat_id", from.id).maybeSingle(),
+        supa.from("production_tasks").select("department").eq("id", tskAction.id).maybeSingle(),
+      ]);
+      if (!task) { await answer("Etapa não encontrada."); return new Response("ok"); }
+      if (!tgMayAct(who, task.department)) { await answer("Esta etapa é de outra secção."); return new Response("ok"); }
+      const r = await actOnTask(supa, tskAction.id, tskAction.action, `${who!.name ?? from.first_name ?? "Telegram"} (Telegram)`, origin);
+      await answer(!r.ok ? r.reason : tskAction.action === "start" ? `${r.code}: «${r.task.label}» iniciada.` : r.next ? `${r.code}: concluída. Avisada a etapa «${r.next.label}».` : `${r.code}: produção terminada — encomenda pronta.`);
       return new Response("ok");
     }
 

@@ -9,10 +9,14 @@ import { Consultores } from "./consultores";
 import { Encomendas } from "./encomendas";
 import { Catalogo } from "./catalogo";
 import { Criativos } from "./criativos";
+import { Producao } from "./producao";
+import { Materiais } from "./materiais";
+import { Relatorios } from "./relatorios";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
 const STAFF_TABS = [
+  { id: "producao", label: "Produção" },
   { id: "ponto", label: "O meu ponto" },
   { id: "remuneracao", label: "A minha remuneração" },
 ];
@@ -23,6 +27,8 @@ const ADMIN_TABS = [
   { id: "pipeline", label: "Pipeline" },
   { id: "pagamentos", label: "Pagamentos" },
   { id: "encomendas", label: "Encomendas" },
+  { id: "materiais", label: "Materiais e custos" },
+  { id: "relatorios", label: "Relatórios" },
   { id: "catalogo", label: "Catálogo e preços" },
   { id: "criativos", label: "Criativos" },
   { id: "consultores", label: "Consultores" },
@@ -30,7 +36,6 @@ const ADMIN_TABS = [
   { id: "salarios", label: "Salários" },
   { id: "telegram", label: "Telegram" },
 ];
-const SOON = ["Produção", "Materiais e custos", "Relatórios"];
 
 export default function Painel() {
   const router = useRouter();
@@ -48,7 +53,7 @@ export default function Painel() {
         .then(({ data: prof }) => {
           const r = prof && prof.active ? prof.role : null;
           setRole(r);
-          setTab(r === "admin" ? "inicio" : "ponto");
+          setTab(r === "admin" ? "inicio" : r ? "producao" : "ponto");
         });
     });
     const { data: sub } = sb.auth.onAuthStateChange((_e, session) => { if (!session) router.replace("/equipa"); });
@@ -71,7 +76,6 @@ export default function Painel() {
           {tabs.map((t) => (
             <li key={t.id} className={tab === t.id ? "active" : ""}><button onClick={() => setTab(t.id)}>{t.label}</button></li>
           ))}
-          {SOON.map((s) => <li key={s} aria-disabled="true"><span>{s}</span></li>)}
         </ul>
       </nav>
       <main className="staff-main">
@@ -94,6 +98,9 @@ export default function Painel() {
         {isAdmin && tab === "pagamentos" && <Pagamentos sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "equipa" && <Equipa sb={sb} me={me} />}
         {isAdmin && tab === "salarios" && <Salarios sb={sb} me={me} />}
+        {role !== null && tab === "producao" && <Producao sb={sb} />}
+        {isAdmin && tab === "materiais" && <Materiais sb={sb} />}
+        {isAdmin && tab === "relatorios" && <Relatorios sb={sb} />}
         {role !== null && tab === "ponto" && <Assiduidade sb={sb} userId={me.id} me={me} canClock adminTools={false} />}
         {role !== null && tab === "remuneracao" && <Remuneracao sb={sb} userId={me.id} />}
       </main>
