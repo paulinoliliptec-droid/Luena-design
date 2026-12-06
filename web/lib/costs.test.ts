@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { crossedMin, hourlyCost, orderCosts, parseQty } from "./costs.ts";
+import { crossedMin, hourlyCost, marginView, orderCosts, parseQty } from "./costs.ts";
 
 test("margem da encomenda", () => {
   const c = orderCosts({
@@ -30,4 +30,14 @@ test("aviso de stock só na passagem do mínimo", () => {
   assert.equal(crossedMin(9, 8, 10), false);
   assert.equal(crossedMin(12, 11, 10), false);
   assert.equal(crossedMin(5, 0, 0), false);
+});
+
+test("margem estimada vs real", () => {
+  assert.deepEqual(marginView(null), { estMargin: null, estPct: null, realMargin: null, realPct: null, deviation: null, closed: false });
+  // estimada só com receita (sem custo previsto): não há estimativa
+  assert.equal(marginView({ est_revenue_kz: 100000, est_cost_kz: null, real_revenue_kz: null, real_cost_kz: null, closed_at: null }).estMargin, null);
+  const open = marginView({ est_revenue_kz: 150000, est_cost_kz: 90000, real_revenue_kz: null, real_cost_kz: null, closed_at: null });
+  assert.equal(open.estMargin, 60000); assert.equal(open.estPct, 40); assert.equal(open.realMargin, null); assert.equal(open.closed, false);
+  const done = marginView({ est_revenue_kz: 150000, est_cost_kz: 90000, real_revenue_kz: 155000, real_cost_kz: 110000, closed_at: "2026-12-06T10:00:00Z" });
+  assert.equal(done.realMargin, 45000); assert.equal(done.realPct, 29); assert.equal(done.deviation, -15000); assert.equal(done.closed, true);
 });

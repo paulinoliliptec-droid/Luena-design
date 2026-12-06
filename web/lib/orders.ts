@@ -6,6 +6,7 @@ import { randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, kzFmt, tgCall, type Proof } from "./payments.ts";
 import { sendTemplate } from "./whatsapp.ts";
+import { closeOrderMargin } from "./costs.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem 0/O/1/I para não confundir
@@ -156,6 +157,7 @@ export async function setOrderStatus(supa: SupabaseClient, id: number, status: "
   const order = data as Order;
   await supa.from("order_events").insert({ order_id: order.id, status, actor });
   await supa.from("audit_logs").insert({ actor, action: `order.${status}`, target: order.code, details: {} });
+  if (status === "entregue") await closeOrderMargin(supa, order.id, actor);
 
   let notified = false;
   if (status === "pronta") {

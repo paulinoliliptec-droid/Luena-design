@@ -22,6 +22,8 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
   const [busy, setBusy] = useState(false);
   const [sched, setSched] = useState<S[]>([]);
   const [effective, setEffective] = useState("");
+  const [costs, setCosts] = useState<Map<number, number>>(new Map());
+  const [unitCost, setUnitCost] = useState("");
   const [routes, setRoutes] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => { sb.from("production_routes").select("id, name").eq("active", true).order("id").then(({ data }) => setRoutes(data ?? [])); }, [sb]);
 
@@ -31,6 +33,8 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
       sb.from("catalog_price_history").select("*").order("changed_at", { ascending: false }).limit(15),
       sb.from("catalog_price_schedule").select("*").is("applied_at", null).is("cancelled_at", null).order("effective_on"),
     ]);
+    const { data: cs } = await sb.from("catalog_product_costs").select("product_id, unit_cost_kz");
+    setCosts(new Map((cs ?? []).map((x) => [x.product_id as number, Number(x.unit_cost_kz)])));
     setSched((sc as S[]) ?? []);
     setList((p as P[]) ?? []);
     setHist((h as H[]) ?? []);
@@ -59,6 +63,13 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     const scheduled = orig && priceChanged && effective && effective > todayLuanda();
+    // Custo previsto por unidade (só administração; o agente nunca o vê). Vazio = apaga.
+    const savedId = j.product?.id as number | undefined;
+    if (r.ok && savedId) {
+      const uc = unitCost.trim() === "" ? null : Number(unitCost.replace(",", "."));
+      if (uc == null) { if (costs.has(savedId)) await sb.from("catalog_product_costs").delete().eq("product_id", savedId); }
+      else if (Number.isFinite(uc) && uc >= 0 && uc !== costs.get(savedId)) await sb.from("catalog_product_costs").upsert({ product_id: savedId, unit_cost_kz: uc, updated_by: data.session?.user.email ?? "admin", updated_at: new Date().toISOString() });
+    }
     if (r.ok) { setMsg({ ok: true, text: scheduled ? `«${j.product.name}» guardado. O preço novo entra em vigor a ${effective.split("-").reverse().join("/")}; até lá o agente usa o preço actual.` : `«${j.product.name}» guardado. O agente já usa estes valores.` }); setEdit(null); setEffective(""); load(); }
     else setMsg({ ok: false, text: j.error ?? "Não foi possível guardar." });
   }
@@ -90,6 +101,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
                 {edit.id ? <label>Entra em vigor<input type="date" min={todayLuanda()} value={effective} onChange={(e) => setEffective(e.target.value)} /><small>Vazio ou hoje = já. Data futura = o preço muda nesse dia à meia-noite.</small></label> : null}
               </div>
             )}
+            <label>Custo previsto por unidade (Kz) — só a administração vê<input inputMode="decimal" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="materiais + mão-de-obra por peça, ex.: 6500" /><small>Serve para a margem estimada de cada encomenda. O agente e os clientes nunca vêem este valor.</small></label>
             <label>Descrição (o agente pode dizer ao cliente)<input value={edit.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
             <label>Notas para o agente (o que perguntar, limitações)<input value={edit.agent_notes ?? ""} onChange={(e) => set("agent_notes", e.target.value)} /></label>
             <label>Roteiro de produção (etapas por que passa)<select value={edit.route_id ?? ""} onChange={(e) => setEdit({ ...edit, route_id: e.target.value ? Number(e.target.value) : null })}><option value="">O pré-definido</option>{routes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
@@ -102,7 +114,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
           </div>
         </section>
       ) : (
-        <div><button className="btn btn-sm btn-primary" onClick={() => setEdit({ ...EMPTY })}>+ Novo produto</button></div>
+        <div><button className="btn btn-sm btn-primary" onClick={() => { setEdit({ ...EMPTY }); setUnitCost(""); }}>+ Novo produto</button></div>
       )}
 
       <section className="rh-panel">
@@ -110,15 +122,16 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
         {list === null ? <p className="staff-note">A carregar…</p> : (
           <div className="rh-scroll">
             <table className="rh-table">
-              <thead><tr><th>Produto</th><th>Preço</th><th>Preço de quantidade</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Produto</th><th>Preço</th><th>Preço de quantidade</th><th>Custo previsto</th><th>Estado</th><th></th></tr></thead>
               <tbody>
                 {list.map((p) => (
                   <tr key={p.id} className={p.active ? "" : "cat-off"}>
                     <td><strong>{p.name}</strong>{p.category ? <small> · {p.category}</small> : null}</td>
                     <td>{p.quote_only ? <span className="pill">orçamento à medida</span> : `${kz(p.price_kz)} / ${p.unit}`}</td>
                     <td>{p.bulk_min_qty ? `${kz(p.bulk_price_kz)} a partir de ${p.bulk_min_qty}` : "—"}</td>
+                    <td>{costs.has(p.id!) ? <>{kz(costs.get(p.id!)!)}{p.price_kz ? <small> · margem {Math.round(((p.price_kz - costs.get(p.id!)!) / p.price_kz) * 100)}%</small> : null}</> : "—"}</td>
                     <td>{p.active ? <span className="pill pill-green">activo</span> : <span className="pill">desactivado</span>}</td>
-                    <td><button className="link-btn" onClick={() => setEdit({ ...p })}>editar</button></td>
+                    <td><button className="link-btn" onClick={() => { setEdit({ ...p }); setUnitCost(costs.has(p.id!) ? String(costs.get(p.id!)) : ""); }}>editar</button></td>
                   </tr>
                 ))}
               </tbody>

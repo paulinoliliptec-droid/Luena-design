@@ -157,7 +157,7 @@ export async function createProvisionalOrder(supa: SupabaseClient, c: Creative, 
   let order: Order | null = null;
   for (let attempt = 0; attempt < 5 && !order; attempt++) {
     const { data, error } = await supa.from("orders").insert({
-      code: newOrderCode(), status: "provisoria", creative_id: c.id, customer_id: c.customer_id, customer_ref: c.customer_ref,
+      code: newOrderCode(), status: "provisoria", creative_id: c.id, product_id: c.product_id, customer_id: c.customer_id, customer_ref: c.customer_ref,
       customer_name: c.customer_name, summary, quantity, estimate_kz: unit != null && quantity ? unit * quantity : null,
     }).select("*").single();
     if (data) order = data as Order;

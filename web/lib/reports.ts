@@ -1,5 +1,6 @@
 // Relatórios para a administração no Telegram: dia (17h, seg.–sáb.), semana (sábado) e mês (dia 1, mês anterior).
 // Saem directamente (não passam pela fila do fora de horário) para quem tem «Relatórios» no Telegram.
+import { marginView, type MarginRow } from "./cost-calc.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type Period = "dia" | "semana" | "mes";
@@ -31,12 +32,23 @@ const kz = (n: number) => `${n < 0 ? "-" : ""}${String(Math.round(Math.abs(n))).
 const usd = (n: number) => `${n.toFixed(2).replace(".", ",")} USD`;
 const sum = (rows: { [k: string]: unknown }[] | null, k: string) => (rows ?? []).reduce((s, r) => s + Number(r[k] ?? 0), 0);
 
+/** Margem real das encomendas entregues no período, comparada com a estimada quando existe. */
+export function marginLine(rows: MarginRow[]): string | null {
+  if (!rows.length) return null;
+  const v = rows.map(marginView);
+  const real = v.reduce((s, x) => s + (x.realMargin ?? 0), 0);
+  const rev = rows.reduce((s, r) => s + Number(r.real_revenue_kz ?? 0), 0);
+  const both = v.filter((x) => x.deviation != null);
+  const dev = both.reduce((s, x) => s + x.deviation!, 0);
+  return `Margem real das entregues: <b>${kz(real)}</b>${rev > 0 ? ` (${Math.round((real / rev) * 100)}%)` : ""}${both.length ? ` · ${dev >= 0 ? "+" : ""}${kz(dev)} face ao estimado (${both.length})` : ""}`;
+}
+
 export async function buildReport(supa: SupabaseClient, p: Period, now = new Date()): Promise<string> {
   const { from, to, label } = periodRange(p, now);
   const f = from.toISOString(), t = to.toISOString();
   const todayIso = new Date(now.getTime() + LUANDA).toISOString().slice(0, 10);
   const fromDay = new Date(from.getTime() + LUANDA).toISOString().slice(0, 10), toDay = new Date(to.getTime() + LUANDA - 1).toISOString().slice(0, 10);
-  const [conv, proofsNew, proofsOk, ordersNew, ordersReady, ordersDone, ordersLate, tasks, blocked, finIn, finOut, receber, pagar, esc, escOpen, creat, purchTransit, purchLate, mats, errs, muse, att, staff, debt, waiting] = await Promise.all([
+  const [conv, proofsNew, proofsOk, ordersNew, ordersReady, ordersDone, ordersLate, tasks, blocked, finIn, finOut, receber, pagar, esc, escOpen, creat, purchTransit, purchLate, mats, errs, muse, att, staff, debt, waiting, margins] = await Promise.all([
     supa.from("agent_conversations").select("order_confirmed, needs_human, usage").gte("started_at", f).lt("started_at", t),
     supa.from("payment_proofs").select("amount_kz").gte("created_at", f).lt("created_at", t),
     supa.from("payment_proofs").select("amount_kz").eq("status", "validado").gte("reviewed_at", f).lt("reviewed_at", t),
@@ -62,6 +74,7 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
     supa.from("staff_profiles").select("user_id", { count: "exact", head: true }).eq("active", true),
     supa.from("finance_investor_balance").select("em_divida_kz"),
     supa.from("orders").select("status").in("status", ["provisoria", "aguarda_pagamento"]),
+    supa.from("order_margins").select("est_revenue_kz, est_cost_kz, real_revenue_kz, real_cost_kz, closed_at").gte("closed_at", f).lt("closed_at", t),
   ]);
 
   const c = conv.data ?? [];
@@ -88,6 +101,7 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
     "<b>🧵 Encomendas e produção</b>",
     `Provisórias por validar: ${(waiting.data ?? []).filter((o) => o.status === "provisoria").length} · a aguardar pagamento: ${(waiting.data ?? []).filter((o) => o.status === "aguarda_pagamento").length}`,
     `Pagas (entraram em produção): ${ordersNew.count ?? 0} · prontas: ${ordersReady.count ?? 0} · entregues: ${ordersDone.count ?? 0} · etapas concluídas: ${tasks.count ?? 0}`,
+    marginLine(margins.data ?? []),
     (ordersLate.data?.length ?? 0) > 0 ? `⚠️ Fora do prazo: ${h(ordersLate.data!.map((o) => o.code).join(", "))}` : "Nenhuma encomenda fora do prazo.",
     (blocked.data?.length ?? 0) > 0 ? `⛔ Etapas bloqueadas: ${h(blocked.data!.map((b) => `${b.label}${b.block_reason ? ` (${b.block_reason})` : ""}`).join("; ").slice(0, 400))}` : null,
     "",

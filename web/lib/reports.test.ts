@@ -17,3 +17,13 @@ test("mês: o mês anterior completo", () => {
   assert.equal(r.to.toISOString(), "2026-12-31T23:00:00.000Z");
   assert.equal(r.label, "Dezembro de 2026");
 });
+
+import { marginLine } from "./reports.ts";
+test("relatório: linha da margem real", () => {
+  assert.equal(marginLine([]), null);
+  const l = marginLine([
+    { est_revenue_kz: 150000, est_cost_kz: 90000, real_revenue_kz: 150000, real_cost_kz: 100000, closed_at: "2026-12-06T10:00:00Z" },
+    { est_revenue_kz: 50000, est_cost_kz: null, real_revenue_kz: 50000, real_cost_kz: 20000, closed_at: "2026-12-06T11:00:00Z" },
+  ])!;
+  assert.match(l, /80\.000 Kz/); assert.match(l, /\(40%\)/); assert.match(l, /-10\.000 Kz face ao estimado \(1\)/);
+});

@@ -1,5 +1,5 @@
 import { staffFromRequest } from "@/lib/staff-auth";
-import { addMovement, parseQty } from "@/lib/costs";
+import { addMovement, closeOrderMargin, parseQty } from "@/lib/costs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,9 +62,31 @@ export async function POST(req: Request) {
     const amount = num(b.amount_kz);
     const label = typeof b.label === "string" ? b.label.trim().slice(0, 120) : "";
     if (!label || amount == null || !Number.isFinite(amount) || amount < 0 || amount > 100_000_000) return bad("descrição e valor válidos");
-    const { error } = await supa.from("order_costs").insert({ order_id: Number(b.order_id), label, amount_kz: amount, actor });
+    const category = ["transporte", "horas_extra", "servico_externo", "outro"].includes(String(b.category)) ? String(b.category) : "outro";
+    const { error } = await supa.from("order_costs").insert({ order_id: Number(b.order_id), label, amount_kz: amount, actor, category });
     if (error) return bad("Não foi possível guardar.", 409);
     await supa.from("audit_logs").insert({ actor, action: "order.cost", target: String(b.order_id), details: { label, amount } });
+    return Response.json({ ok: true });
+  }
+  if (b.action === "close_margin") {
+    const id = Number(b.order_id);
+    const { data: o } = await supa.from("orders").select("status").eq("id", id).maybeSingle();
+    if (!o) return bad("Encomenda não encontrada.", 404);
+    if (o.status !== "entregue") return bad("A margem real só se fecha depois de a encomenda ser entregue.", 409);
+    const r = await closeOrderMargin(supa, id, actor);
+    return r.ok ? Response.json({ ok: true, margin: r.margin }) : bad("Não foi possível calcular.", 500);
+  }
+
+  if (b.action === "order_product") {
+    const id = Number(b.order_id);
+    const pid = b.product_id ? Number(b.product_id) : null;
+    const qty = b.quantity != null && b.quantity !== "" ? Math.round(Number(b.quantity)) : null;
+    if ((pid != null && !Number.isSafeInteger(pid)) || (qty != null && (!Number.isSafeInteger(qty) || qty <= 0 || qty > 1_000_000))) return bad("produto e quantidade válidos");
+    const patch: Record<string, unknown> = { product_id: pid };
+    if (qty != null) patch.quantity = qty;
+    const { error } = await supa.from("orders").update(patch).eq("id", id);
+    if (error) return bad("Não foi possível guardar.", 409);
+    await supa.from("audit_logs").insert({ actor, action: "order.product", target: String(id), details: patch });
     return Response.json({ ok: true });
   }
   return bad("acção desconhecida");

@@ -2,7 +2,7 @@
 // Relatórios (só administração): encomendas, prazos, tempos por etapa, custos e margens por mês, com exportação CSV.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { orderCosts, type CostSummary } from "@/lib/cost-calc";
+import { orderCosts, marginView, type CostSummary, type MarginView } from "@/lib/cost-calc";
 import { BarChart, type Bar } from "./rh";
 
 const kz = (n: number | null | undefined) => `${String(Math.round(Number(n ?? 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`;
@@ -27,7 +27,7 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
     const { data: orders } = await sb.from("orders").select("id, code, customer_name, status, paid_kz, delivery_fee_kz, due_date, ready_at, created_at").gte("created_at", from6).lt("created_at", to).not("status", "in", "(provisoria,aguarda_pagamento,cancelada)").order("created_at");
     const ids = (orders ?? []).map((o) => o.id);
     const none = { data: [] as any[] };
-    const [tasks, movs, others, staff, proofs, mats, blocked] = await Promise.all([
+    const [tasks, movs, others, staff, proofs, mats, blocked, margins] = await Promise.all([
       ids.length ? sb.from("production_tasks").select("order_id, label, department, started_at, finished_at, started_by_user, finished_by_user, blocked, status, qty_rejected").in("order_id", ids) : none,
       ids.length ? sb.from("material_movements").select("order_id, material_id, qty, unit_cost_kz").eq("kind", "consumo").in("order_id", ids) : none,
       ids.length ? sb.from("order_costs").select("order_id, amount_kz").in("order_id", ids) : none,
@@ -35,8 +35,9 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
       sb.from("payment_proofs").select("status").gte("created_at", monthStart(month)).lt("created_at", to),
       sb.from("materials").select("id, name, unit, stock_qty, min_stock, active"),
       sb.from("production_tasks").select("id", { count: "exact", head: true }).eq("blocked", true).neq("status", "concluida"),
+      ids.length ? sb.from("order_margins").select("*").in("order_id", ids) : none,
     ]);
-    setRaw({ orders: orders ?? [], tasks: tasks.data ?? [], movs: movs.data ?? [], others: others.data ?? [], salaries: new Map((staff.data ?? []).map((s: any) => [s.user_id, s.base_salary_kz])), proofs: proofs.data ?? [], mats: mats.data ?? [], blockedNow: blocked.count ?? 0 });
+    setRaw({ orders: orders ?? [], tasks: tasks.data ?? [], movs: movs.data ?? [], others: others.data ?? [], salaries: new Map((staff.data ?? []).map((s: any) => [s.user_id, s.base_salary_kz])), proofs: proofs.data ?? [], mats: mats.data ?? [], blockedNow: blocked.count ?? 0, margins: new Map((margins.data ?? []).map((m: any) => [m.order_id, m])) });
   }, [sb, month]);
   useEffect(() => { load(); }, [load]);
 
@@ -48,7 +49,7 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
       others: raw.others.filter((x: any) => x.order_id === o.id),
       labour: raw.tasks.filter((t: T) => t.order_id === o.id).map((t: T) => ({ minutes: t.started_at && t.finished_at ? (Date.parse(t.finished_at) - Date.parse(t.started_at)) / 60000 : null, baseSalaryKz: raw.salaries.get(t.finished_by_user ?? t.started_by_user) ?? null })),
     });
-    const all = (raw.orders as O[]).filter((o) => o.status !== "cancelada").map((o) => ({ ...o, m: ym(new Date(Date.parse(o.created_at) + 3_600_000)), cost: costOf(o) }));
+    const all = (raw.orders as O[]).filter((o) => o.status !== "cancelada").map((o) => ({ ...o, m: ym(new Date(Date.parse(o.created_at) + 3_600_000)), cost: costOf(o), mv: marginView(raw.margins.get(o.id)) as MarginView }));
     const cur = all.filter((o) => o.m === month);
     const finished = cur.filter((o) => o.ready_at);
     const onTime = finished.filter((o) => o.due_date && luandaDay(o.ready_at!) <= o.due_date).length;
@@ -71,14 +72,18 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
     const statusCount = Object.entries(cur.reduce<Record<string, number>>((acc, o) => ({ ...acc, [o.status]: (acc[o.status] ?? 0) + 1 }), {}));
     const low = raw.mats.filter((m: any) => m.active && m.min_stock > 0 && Number(m.stock_qty) <= Number(m.min_stock));
     const proofs = { ok: raw.proofs.filter((p: any) => p.status === "validado").length, no: raw.proofs.filter((p: any) => p.status === "rejeitado").length, wait: raw.proofs.filter((p: any) => p.status === "pendente").length };
-    return { cur, finished, onTime, leadDays, tot, trend, steps, statusCount, low, proofs, rejected };
+    // Estimada vs real: só as encomendas que têm as duas (entregues com custo previsto) entram na comparação.
+    const both = cur.filter((o) => o.mv.estMargin != null && o.mv.realMargin != null);
+    const cmp = { n: both.length, est: both.reduce((s, o) => s + o.mv.estMargin!, 0), real: both.reduce((s, o) => s + o.mv.realMargin!, 0),
+      closed: cur.filter((o) => o.mv.closed).length, realSum: cur.filter((o) => o.mv.closed).reduce((s, o) => s + o.mv.realMargin!, 0) };
+    return { cur, finished, onTime, leadDays, tot, trend, steps, statusCount, low, proofs, rejected, cmp };
   }, [raw, month]);
 
   function csv() {
     if (!r) return;
-    const head = ["Encomenda", "Cliente", "Estado", "Criada", "Prazo", "Pronta", "No prazo", "Receita Kz", "Materiais Kz", "Mão-de-obra Kz", "Outros Kz", "Margem Kz", "Margem %"];
+    const head = ["Encomenda", "Cliente", "Estado", "Criada", "Prazo", "Pronta", "No prazo", "Receita Kz", "Materiais Kz", "Mão-de-obra Kz", "Outros Kz", "Margem até agora Kz", "Margem %", "Margem estimada Kz", "Margem real Kz", "Diferença real − estimada Kz"];
     const rows = r.cur.map((o) => [o.code, o.customer_name ?? "", ST[o.status] ?? o.status, luandaDay(o.created_at), o.due_date ?? "", o.ready_at ? luandaDay(o.ready_at) : "",
-      o.ready_at && o.due_date ? (luandaDay(o.ready_at) <= o.due_date ? "sim" : "não") : "", o.cost.revenue, o.cost.materials, o.cost.labour, o.cost.others, o.cost.margin, o.cost.marginPct ?? ""]);
+      o.ready_at && o.due_date ? (luandaDay(o.ready_at) <= o.due_date ? "sim" : "não") : "", o.cost.revenue, o.cost.materials, o.cost.labour, o.cost.others, o.cost.margin, o.cost.marginPct ?? "", o.mv.estMargin ?? "", o.mv.realMargin ?? "", o.mv.deviation ?? ""]);
     const text = [head, ...rows].map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
@@ -102,7 +107,9 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
             <div className={`kpi kpi-static ${raw.blockedNow ? "kpi-alert" : ""}`}><span>Etapas bloqueadas agora</span><strong>{raw.blockedNow}</strong></div>
             <div className="kpi kpi-static"><span>Receita</span><strong>{kz(r.tot.rev)}</strong></div>
             <div className="kpi kpi-static"><span>Custos (mat. {kz(r.tot.mat)} · m.o. {kz(r.tot.lab)} · outros {kz(r.tot.oth)})</span><strong>{kz(r.tot.cost)}</strong></div>
-            <div className={`kpi kpi-static ${r.tot.rev - r.tot.cost < 0 ? "kpi-alert" : "kpi-navy"}`}><span>Margem estimada</span><strong>{kz(r.tot.rev - r.tot.cost)}{r.tot.rev > 0 ? ` · ${Math.round(((r.tot.rev - r.tot.cost) / r.tot.rev) * 100)}%` : ""}</strong></div>
+            <div className={`kpi kpi-static ${r.tot.rev - r.tot.cost < 0 ? "kpi-alert" : ""}`}><span>Margem até agora (todas)</span><strong>{kz(r.tot.rev - r.tot.cost)}{r.tot.rev > 0 ? ` · ${Math.round(((r.tot.rev - r.tot.cost) / r.tot.rev) * 100)}%` : ""}</strong></div>
+            <div className={`kpi kpi-static ${r.cmp.realSum < 0 ? "kpi-alert" : "kpi-navy"}`}><span>Margem real (entregues)</span><strong>{r.cmp.closed ? kz(r.cmp.realSum) : "—"}</strong><small>{r.cmp.closed} encomenda{r.cmp.closed === 1 ? "" : "s"} fechada{r.cmp.closed === 1 ? "" : "s"}</small></div>
+            <div className={`kpi kpi-static ${r.cmp.real - r.cmp.est < 0 ? "kpi-alert" : ""}`}><span>Real vs estimada</span><strong>{r.cmp.n ? kz(r.cmp.real - r.cmp.est) : "—"}</strong><small>{r.cmp.n ? `estimada ${kz(r.cmp.est)} · real ${kz(r.cmp.real)} (${r.cmp.n})` : "precisa de custo previsto no Catálogo"}</small></div>
             <div className="kpi kpi-static"><span>Comprovativos: validados / rejeitados / pendentes</span><strong>{r.proofs.ok} / {r.proofs.no} / {r.proofs.wait}</strong></div>
             <div className="kpi kpi-static"><span>Unidades rejeitadas na produção</span><strong>{r.rejected}</strong></div>
             <div className={`kpi kpi-static ${r.low.length ? "kpi-warn" : ""}`}><span>Materiais abaixo do mínimo</span><strong>{r.low.length}</strong></div>
@@ -116,20 +123,22 @@ export function Relatorios({ sb }: { sb: SupabaseClient }) {
             {r.statusCount.length > 0 && <p className="staff-note">{r.statusCount.map(([s, n]) => `${ST[s] ?? s}: ${n}`).join(" · ")}</p>}
             {r.cur.length === 0 ? <p className="staff-note">Sem encomendas neste mês.</p> : (
               <div className="rh-scroll"><table className="rh-table">
-                <thead><tr><th>Encomenda</th><th>Cliente</th><th>Estado</th><th>Prazo</th><th>Pronta</th><th>Receita</th><th>Custos</th><th>Margem</th></tr></thead>
+                <thead><tr><th>Encomenda</th><th>Cliente</th><th>Estado</th><th>Prazo</th><th>Pronta</th><th>Receita</th><th>Custos</th><th>Margem até agora</th><th>Estimada</th><th>Real</th></tr></thead>
                 <tbody>{r.cur.map((o) => {
                   const late = o.due_date && (o.ready_at ? luandaDay(o.ready_at) > o.due_date : luandaDay(new Date().toISOString()) > o.due_date);
                   return (
                     <tr key={o.id}><td><strong>{o.code}</strong></td><td>{o.customer_name ?? "—"}</td><td>{ST[o.status] ?? o.status}</td>
                       <td><span className={late ? "pill pill-red" : ""}>{o.due_date?.split("-").reverse().join("/") ?? "—"}</span></td>
                       <td>{o.ready_at ? luandaDay(o.ready_at).split("-").reverse().join("/") : "—"}</td>
-                      <td>{kz(o.cost.revenue)}</td><td>{kz(o.cost.total)}</td><td className={o.cost.margin < 0 ? "st-abs" : ""}>{kz(o.cost.margin)}{o.cost.marginPct != null ? ` (${o.cost.marginPct}%)` : ""}</td></tr>
+                      <td>{kz(o.cost.revenue)}</td><td>{kz(o.cost.total)}</td><td className={o.cost.margin < 0 ? "st-abs" : ""}>{kz(o.cost.margin)}{o.cost.marginPct != null ? ` (${o.cost.marginPct}%)` : ""}</td>
+                      <td>{o.mv.estMargin != null ? kz(o.mv.estMargin) : "—"}</td>
+                      <td className={o.mv.realMargin != null && o.mv.realMargin < 0 ? "st-abs" : ""}>{o.mv.realMargin != null ? kz(o.mv.realMargin) : "—"}{o.mv.deviation != null ? <small> ({o.mv.deviation >= 0 ? "+" : ""}{kz(o.mv.deviation)})</small> : null}</td></tr>
                   );
                 })}</tbody>
               </table></div>
             )}
           </section>
-          <p className="staff-note">Receita = valor pago + taxa de entrega. Custos = materiais consumidos + mão-de-obra estimada (tempo das etapas × salário base ÷ 176 h) + outros custos registados. Valores internos: só a administração vê.</p>
+          <p className="staff-note">Receita = valor pago + taxa de entrega. Custos = materiais consumidos + mão-de-obra estimada (tempo das etapas × salário base ÷ 176 h) + outros custos registados (transporte, horas extra, serviços externos…). Estimada = receita prevista − custo previsto do Catálogo × quantidade, fixada quando a produção começa. Real = fechada na entrega. Valores internos: só a administração vê.</p>
         </>
       )}
     </div>

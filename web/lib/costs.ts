@@ -4,8 +4,34 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { kzFmt, tgCall } from "./payments.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-export { WORK_HOURS_MONTH, hourlyCost, orderCosts, parseQty, crossedMin, type CostInputs, type CostSummary } from "./cost-calc.ts";
-import { crossedMin } from "./cost-calc.ts";
+export { WORK_HOURS_MONTH, hourlyCost, orderCosts, parseQty, crossedMin, marginView, COST_CATEGORIES, type CostInputs, type CostSummary, type MarginRow, type MarginView, type CostCategory } from "./cost-calc.ts";
+import { crossedMin, orderCosts } from "./cost-calc.ts";
+
+/** Fecha a margem real da encomenda: materiais consumidos, mão-de-obra das etapas e outros custos, congelados neste momento. */
+export async function closeOrderMargin(supa: SupabaseClient, orderId: number, actor: string): Promise<{ ok: boolean; margin?: number; cost?: number }> {
+  const [o, mv, oc, ts, st] = await Promise.all([
+    supa.from("orders").select("paid_kz, delivery_fee_kz").eq("id", orderId).maybeSingle(),
+    supa.from("material_movements").select("qty, unit_cost_kz").eq("order_id", orderId).eq("kind", "consumo"),
+    supa.from("order_costs").select("amount_kz").eq("order_id", orderId),
+    supa.from("production_tasks").select("started_at, finished_at, started_by_user, finished_by_user").eq("order_id", orderId),
+    supa.from("staff_profiles").select("user_id, base_salary_kz"),
+  ]);
+  if (!o.data) return { ok: false };
+  const sal = new Map((st.data ?? []).map((s) => [s.user_id, s.base_salary_kz as number | null]));
+  const c = orderCosts({
+    paidKz: o.data.paid_kz, deliveryFeeKz: o.data.delivery_fee_kz,
+    materials: (mv.data ?? []) as { qty: number; unit_cost_kz: number | null }[],
+    others: (oc.data ?? []) as { amount_kz: number }[],
+    labour: (ts.data ?? []).map((t) => ({ minutes: t.started_at && t.finished_at ? (Date.parse(t.finished_at) - Date.parse(t.started_at)) / 60000 : null, baseSalaryKz: sal.get(t.finished_by_user ?? t.started_by_user) ?? null })),
+  });
+  const { error } = await supa.from("order_margins").upsert({
+    order_id: orderId, real_revenue_kz: c.revenue, real_materials_kz: c.materials, real_labour_kz: c.labour, real_others_kz: c.others,
+    real_cost_kz: c.total, closed_at: new Date().toISOString(), closed_by: actor.slice(0, 120),
+  }, { onConflict: "order_id" });
+  if (error) { console.error("margem real:", error.message); return { ok: false }; }
+  await supa.from("audit_logs").insert({ actor, action: "order.margin_closed", target: String(orderId), details: { revenue: c.revenue, cost: c.total, margin: c.margin } });
+  return { ok: true, margin: c.margin, cost: c.total };
+}
 
 // ---------------- Base de dados ----------------
 
