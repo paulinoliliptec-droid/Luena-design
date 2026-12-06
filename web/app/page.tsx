@@ -138,7 +138,7 @@ export default function Home() {
             </div>
             <form action="/encomenda" method="get" className="track-form track-land-form" role="search" aria-label="Acompanhar encomenda">
               <label htmlFor="codigo" className="sr-only">Código da encomenda</label>
-              <input id="codigo" name="c" placeholder="LD-XXXXXX" autoComplete="off" required pattern="[Ll][Dd]-?[A-Za-z0-9]{6}" title="Formato LD-XXXXXX" maxLength={9} />
+              <input id="codigo" name="c" placeholder="LD-XXXXXX" autoComplete="off" required maxLength={12} />
               <button className="btn btn-primary">Acompanhar</button>
             </form>
             <p className="track-land-note">Não tem o código? Peça-o no <a href={WA_GERAL} target="_blank" rel="noopener">WhatsApp</a>.</p>
