@@ -98,6 +98,17 @@ export function staffMayAct(p: { role: string; department: string | null }, task
   return p.role === "admin" || !taskDept || p.department === taskDept;
 }
 
+/** Encomendas que aparecem na Produção a cada pessoa: o admin vê todas; os outros só as que têm etapas da sua secção. */
+export function visibleOrdersFor<O extends { tasks: { department: string | null }[] }>(p: { role: string; department: string | null }, orders: O[]): O[] {
+  return p.role === "admin" ? orders : orders.filter((o) => o.tasks.some((t) => staffMayAct(p, t.department)));
+}
+
+/** Atribuir uma etapa a alguém: o admin a qualquer pessoa; o responsável de secção só a pessoas da sua secção; o funcionário nunca. */
+export function mayAssign(p: { role: string; department: string | null }, targetDept: string | null): boolean {
+  if (p.role === "admin") return true;
+  return p.role === "section_lead" && Boolean(p.department) && targetDept === p.department;
+}
+
 // ---------------- Base de dados ----------------
 
 async function holidays(supa: SupabaseClient): Promise<Set<string>> {

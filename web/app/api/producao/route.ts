@@ -1,5 +1,5 @@
 import { staffFromRequest } from "@/lib/staff-auth";
-import { actOnTask, changeRoute, cleanSteps, cleanTaskPatch, createTasks, currentTask, notifyTask, staffMayAct, updateTask, type Task } from "@/lib/production";
+import { actOnTask, changeRoute, cleanSteps, cleanTaskPatch, createTasks, currentTask, mayAssign, notifyTask, staffMayAct, updateTask, visibleOrdersFor, type Task } from "@/lib/production";
 import { addMovement, parseQty } from "@/lib/costs";
 
 export const runtime = "nodejs";
@@ -40,11 +40,11 @@ export async function GET(req: Request) {
   }
   const byOrder = new Map<number, Task[]>();
   for (const t of (tasks ?? []) as Task[]) byOrder.set(t.order_id, [...(byOrder.get(t.order_id) ?? []), t]);
-  const list = (orders ?? []).map((o) => {
+  const list = visibleOrdersFor({ role: profile.role, department: dept }, (orders ?? []).map((o) => {
     const ts = byOrder.get(o.id) ?? [];
     const cur = currentTask(ts);
     return { ...o, tasks: ts, current_task_id: cur?.id ?? null };
-  }).filter((o) => isAdmin || o.tasks.some((t) => staffMayAct({ role: profile.role, department: dept }, t.department)));
+  }));
   // Para quem não é admin, o resumo do pedido fica; contactos do cliente não são enviados.
 
   const [{ data: routes }, { data: materials }, { data: staff }] = await Promise.all([
@@ -89,7 +89,7 @@ export async function POST(req: Request) {
       if ("assigned_to" in patch && !isAdmin && profile.role !== "section_lead") return bad("Só o responsável de secção pode atribuir.", 403);
       if (patch.assigned_to && !isAdmin) {
         const { data: p } = await supa.from("staff_profiles").select("department").eq("user_id", patch.assigned_to).maybeSingle();
-        if (!p || p.department !== dept) return bad("Essa pessoa não é da sua secção.", 403);
+        if (!p || !mayAssign({ role: profile.role, department: dept }, p.department)) return bad("Essa pessoa não é da sua secção.", 403);
       }
       const r = await updateTask(supa, taskId, patch, actor);
       return r.ok ? Response.json({ ok: true }) : bad(r.reason, 409);

@@ -21,6 +21,8 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
   const [showResolved, setShowResolved] = useState(false);
   const [report, setReport] = useState<{ p: string; text: string } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [rls, setRls] = useState<{ ran_at: string; passed: number; failed: number; results: { grupo: string; teste: string; ok: boolean; detalhe: string }[] } | null>(null);
+  const [showRls, setShowRls] = useState(false);
 
   const load = useCallback(async () => {
     const since = new Date(Date.now() - 31 * 86_400_000).toISOString();
@@ -34,6 +36,7 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
     setErrs((e.data as Err[]) ?? []); setConvs((c.data as Conv[]) ?? []); setMuse(m.data ?? []);
     setHealth({ lastSync: last.data?.updated_at ?? null, outbox: ob.count ?? 0, outboxNext: ob.data?.[0]?.deliver_after ?? null });
     staffApi(sb, "/api/observabilidade", {}).then((r) => setEl(r.ok ? r.data.elevenlabs : null));
+    sb.from("rls_test_runs").select("ran_at, passed, failed, results").order("ran_at", { ascending: false }).limit(1).maybeSingle().then(({ data }) => setRls(data as any));
   }, [sb]);
   useEffect(() => { load(); }, [load]);
 
@@ -83,8 +86,18 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
         <h2>Saúde dos automatismos</h2>
         <ul className="obs-health">
           <li className={syncLate ? "bad" : "ok"}>Importação de conversas: {health.lastSync ? `última a ${when(health.lastSync)}` : "nunca"}{syncLate ? " · verificar (corre a cada 5 min quando há conversas)" : ""}</li>
+          <li className={!rls || rls.failed || Date.now() - new Date(rls.ran_at).getTime() > 36 * 3_600_000 ? "bad" : "ok"}>
+            Testes de permissões: {rls ? `${rls.passed} passaram${rls.failed ? `, ${rls.failed} FALHARAM` : ""} · último a ${when(rls.ran_at)}` : "ainda não correram"}{" "}
+            {rls && <button className="link-btn" onClick={() => setShowRls(!showRls)}>{showRls ? "esconder" : "ver detalhe"}</button>}
+          </li>
           <li className="ok">Avisos fora do horário à espera: {health.outbox}{health.outboxNext ? ` · saem a ${when(health.outboxNext)}` : ""}</li>
         </ul>
+        {showRls && rls && (
+          <ul className="rh-events">
+            {rls.results.map((x, i) => <li key={i}>{x.ok ? "✅" : "❌"} {x.teste}{x.detalhe && !x.ok ? <small> · {x.detalhe}</small> : null}</li>)}
+          </ul>
+        )}
+        <p className="staff-note">Os testes de permissões correm todos os dias às 6h: simulam um visitante anónimo, o administrador, um funcionário, um responsável de secção e um administrador desactivado, e confirmam que cada um só vê e altera o que lhe é permitido. Os dados de teste são apagados no fim.</p>
       </section>
 
       <section className="rh-panel">
