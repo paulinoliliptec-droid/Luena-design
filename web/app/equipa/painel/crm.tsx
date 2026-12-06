@@ -358,8 +358,11 @@ export function Pipeline({ sb, me, openCustomer }: { sb: SupabaseClient; me: { i
 // ---------------- Telegram (destinatários dos avisos) ----------------
 type Recipient = {
   chat_id: number; name: string | null; username: string | null; status: "pending" | "approved" | "blocked";
-  notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; last_seen_at: string | null;
+  notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; notify_payments: boolean; notify_production: boolean;
+  department: string | null; last_seen_at: string | null;
 };
+const TG_FLAGS = ["notify_conversations", "notify_orders", "notify_handoff", "notify_payments", "notify_production"] as const;
+const TG_DEPTS: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
 const RSTATUS: Record<string, string> = { pending: "Pendente", approved: "Autorizado", blocked: "Bloqueado" };
 
 export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
@@ -396,7 +399,17 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
     setBusy(false);
     load();
   }
-  async function toggle(r: Recipient, field: "notify_conversations" | "notify_orders" | "notify_handoff") {
+  async function setDept(r: Recipient, department: string) {
+    await sb.from("telegram_recipients").update({ department: department || null }).eq("chat_id", r.chat_id);
+    load();
+  }
+  async function setupWebhook() {
+    setBusy(true); setMsg(null);
+    const r = await call({ action: "setup_webhook" });
+    setBusy(false);
+    setMsg(r?.ok ? "Botões do Telegram ligados: validar/rejeitar comprovativos e pedidos /start chegam em tempo real." : "Não foi possível ligar o webhook do Telegram.");
+  }
+  async function toggle(r: Recipient, field: (typeof TG_FLAGS)[number]) {
     await sb.from("telegram_recipients").update({ [field]: !r[field] }).eq("chat_id", r.chat_id);
     load();
   }
@@ -408,20 +421,23 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
           Para receber avisos, a pessoa abre <a href="https://t.me/LuenaD_bot" target="_blank" rel="noopener">t.me/LuenaD_bot</a> e carrega em <b>Start</b>.
           Depois aparece aqui como pendente: autorize e escolha o que recebe. Ninguém recebe nada sem autorização.
         </p>
-        <button className="btn btn-sm btn-primary" onClick={refresh} disabled={busy}>{busy ? "A actualizar…" : "Actualizar pedidos"}</button>
+        <div className="tg-actions"><button className="btn btn-sm btn-ghost" onClick={setupWebhook} disabled={busy}>Ligar botões do Telegram</button><button className="btn btn-sm btn-primary" onClick={refresh} disabled={busy}>{busy ? "A actualizar…" : "Actualizar pedidos"}</button></div>
       </div>
       {msg && <p className="staff-note">{msg}</p>}
       {rows === null ? <p className="staff-intro">A carregar…</p> : (
         <table className="tg-table">
-          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th></th></tr></thead>
+          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th title="Recebe comprovativos e pode validar/rejeitar">Pagamentos</th><th title="Recebe ordens para iniciar produção">Produção</th><th>Secção</th><th></th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.chat_id} className={`tg-${r.status}`}>
                 <td><strong>{r.name ?? "Sem nome"}</strong>{r.username && <small> @{r.username}</small>}</td>
                 <td><span className={`pill ${r.status === "approved" ? "pill-green" : r.status === "blocked" ? "" : "pill-red"}`}>{RSTATUS[r.status]}</span></td>
-                {(["notify_conversations", "notify_orders", "notify_handoff"] as const).map((f) => (
-                  <td key={f}><input type="checkbox" checked={r[f]} disabled={r.status !== "approved"} onChange={() => toggle(r, f)} aria-label={f} /></td>
+                {TG_FLAGS.map((f) => (
+                  <td key={f}><input type="checkbox" checked={!!r[f]} disabled={r.status !== "approved"} onChange={() => toggle(r, f)} aria-label={f} /></td>
                 ))}
+                <td><select value={r.department ?? ""} disabled={r.status !== "approved"} onChange={(e) => setDept(r, e.target.value)} aria-label="Secção">
+                  <option value="">Todas</option>{Object.entries(TG_DEPTS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select></td>
                 <td className="tg-actions">
                   {r.status !== "approved" && <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => setStatus(r, "approve")}>Autorizar</button>}
                   {r.status !== "blocked" && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setStatus(r, "block")}>{r.status === "pending" ? "Recusar" : "Desligar"}</button>}

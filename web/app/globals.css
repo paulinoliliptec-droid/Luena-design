@@ -384,3 +384,18 @@ p { margin: 0; }
 .pw-eye:hover, .pw-eye[aria-pressed="true"] { color: var(--navy); }
 .pw-eye:focus-visible { outline: 3px solid rgba(46, 49, 145, .25); }
 .pw-eye svg { width: 20px; height: 20px; }
+
+/* Pagamentos (comprovativos) */
+.pay-detail { display: grid; gap: 14px; }
+.pay-head { display: flex; align-items: center; gap: 10px; }
+.pay-head h2 { font-size: 1.15rem; color: var(--navy-deep); }
+.pay-dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 0; font-size: .92rem; }
+.pay-dl dt { color: var(--muted); }
+.pay-dl dd { margin: 0; }
+.pay-dl a { color: var(--navy); font-weight: 600; }
+.pay-files { display: flex; flex-wrap: wrap; gap: 10px; }
+.pay-img { max-height: 420px; width: auto; border: 1px solid #dfe2ec; border-radius: 8px; }
+.pay-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pay-actions .crm-search { min-width: 220px; }
+.tg-table select { font: inherit; font-size: .85rem; padding: 5px 6px; border: 1px solid #d6d9e6; border-radius: 6px; }
+@media (max-width: 760px) { .pay-dl { grid-template-columns: 1fr; } .pay-dl dt { margin-top: 6px; } }

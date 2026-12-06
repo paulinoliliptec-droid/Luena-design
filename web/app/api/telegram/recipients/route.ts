@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { refreshRecipientsFromUpdates, sendWelcome } from "@/lib/telegram";
+import { telegramWebhookSecret } from "@/lib/payments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,25 @@ export async function POST(req: Request) {
   if (body.action === "refresh") {
     const added = await refreshRecipientsFromUpdates(supa);
     return Response.json({ ok: true, added });
+  }
+
+  // Liga o webhook do bot (necessário para os botões «Validar/Rejeitar» e para os pedidos /start em tempo real).
+  if (body.action === "setup_webhook") {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    if (!token) return Response.json({ error: "TELEGRAM_BOT_TOKEN em falta" }, { status: 503 });
+    const r = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: `${new URL(req.url).origin}/api/telegram/webhook`,
+        secret_token: telegramWebhookSecret(token),
+        allowed_updates: ["message", "callback_query"],
+        drop_pending_updates: false,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const j = await r.json().catch(() => ({}));
+    await supa.from("audit_logs").insert({ actor: u.user.email ?? u.user.id, action: "telegram.setup_webhook", target: "bot", details: { ok: !!j.ok } });
+    return Response.json({ ok: !!j.ok, description: j.description ?? null }, { status: j.ok ? 200 : 502 });
   }
 
   if (body.action === "approve" || body.action === "block") {

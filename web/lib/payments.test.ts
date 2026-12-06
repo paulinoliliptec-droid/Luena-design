@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseCallback, parseKz, phoneFromCaller, proofCaption, telegramWebhookSecret } from "./payments.ts";
+
+test("valores em Kz em vários formatos", () => {
+  assert.equal(parseKz("150.000 Kz"), 150000);
+  assert.equal(parseKz("150.000,50"), 150000.5);
+  assert.equal(parseKz("150,000"), 150000);
+  assert.equal(parseKz("260000"), 260000);
+  assert.equal(parseKz(13000), 13000);
+  assert.equal(parseKz("1.250.000 AOA"), 1250000);
+  assert.equal(parseKz("abc"), null);
+  assert.equal(parseKz(-5), null);
+  assert.equal(parseKz(""), null);
+});
+
+test("telefone do WhatsApp", () => {
+  assert.equal(phoneFromCaller("244923456789"), "+244923456789");
+  assert.equal(phoneFromCaller("+244 923 456 789"), "+244923456789");
+  assert.equal(phoneFromCaller("AO.abcdef"), null); // BSUID não é telefone
+  assert.equal(phoneFromCaller(null), null);
+});
+
+test("botões do Telegram: só o formato exacto é aceite", () => {
+  assert.deepEqual(parseCallback("pay:ok:42"), { action: "ok", id: 42 });
+  assert.deepEqual(parseCallback("pay:no:7"), { action: "no", id: 7 });
+  assert.equal(parseCallback("pay:ok:42;drop"), null);
+  assert.equal(parseCallback("pay:maybe:1"), null);
+  assert.equal(parseCallback(undefined), null);
+});
+
+test("segredo do webhook é estável e não revela o token", () => {
+  const a = telegramWebhookSecret("123:ABC"), b = telegramWebhookSecret("123:ABC");
+  assert.equal(a, b);
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.ok(!a.includes("ABC"));
+  assert.notEqual(a, telegramWebhookSecret("123:ABD"));
+});
+
+test("legenda escapa HTML do cliente e cabe no limite do Telegram", () => {
+  const c = proofCaption({ id: 9, customer_name: "<b>Ana</b>", customer_ref: "+244900000000", amount_kz: 260000, reference: "REF1", bank: "BAI", paid_on: "06/12", order_summary: "x".repeat(2000), department: "corte_costura" });
+  assert.ok(c.includes("&lt;b&gt;Ana&lt;/b&gt;"));
+  assert.ok(c.includes("260.000 Kz"));
+  assert.ok(c.includes("Corte e costura"));
+  assert.ok(c.length <= 1024);
+});

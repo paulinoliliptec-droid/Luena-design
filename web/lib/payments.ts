@@ -1,0 +1,230 @@
+// Comprovativos de pagamento: o cliente envia no WhatsApp → o agente regista (ferramenta) →
+// a administração valida no Telegram (botões) ou no portal → a produção é avisada.
+import { createHmac } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const kzFmt = (n: number | null | undefined) =>
+  n == null ? "—" : `${Math.round(Number(n)).toLocaleString("pt-PT").replace(/\s/g, ".")} Kz`;
+
+export const DEPT_LABEL: Record<string, string> = {
+  administracao: "Administração", operacoes: "Operações", brindes: "Brindes",
+  impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura",
+};
+const ALLOWED_MIME: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "application/pdf": "pdf",
+};
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+export type Proof = {
+  id: number; el_conversation_id: string | null; file_ids: string[]; storage_paths: string[];
+  customer_id: string | null; customer_ref: string | null; customer_name: string | null;
+  amount_kz: number | null; reference: string | null; bank: string | null; paid_on: string | null;
+  order_summary: string | null; department: string | null; status: "pendente" | "validado" | "rejeitado";
+  reviewed_by: string | null; reviewed_at: string | null; review_note: string | null;
+  tg_messages: { chat_id: number; message_id: number }[]; created_at: string;
+};
+
+/** Segredo do webhook Telegram derivado do token do bot (não exige mais uma variável). */
+export function telegramWebhookSecret(botToken: string): string {
+  return createHmac("sha256", botToken).update("luena-telegram-webhook").digest("hex");
+}
+
+/** Converte "150.000,50 Kz", "150000" ou 150000 em número; devolve null se não fizer sentido. */
+export function parseKz(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v !== "string") return null;
+  let s = v.replace(/kz|aoa|kwanzas?/gi, "").replace(/\s/g, "");
+  if (!s) return null;
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); // 150.000,50
+  else s = s.replace(/[.,](?=\d{3}(\D|$))/g, "");                     // 150.000 / 150,000
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** Normaliza o identificador WhatsApp para +dígitos quando é um número de telefone. */
+export function phoneFromCaller(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const d = v.replace(/\D/g, "");
+  return d.length >= 9 && d.length <= 15 ? `+${d}` : null;
+}
+
+export function parseCallback(data: unknown): { action: "ok" | "no"; id: number } | null {
+  if (typeof data !== "string") return null;
+  const m = /^pay:(ok|no):(\d{1,12})$/.exec(data);
+  return m ? { action: m[1] as "ok" | "no", id: Number(m[2]) } : null;
+}
+
+export function proofCaption(p: Pick<Proof, "id" | "customer_name" | "customer_ref" | "amount_kz" | "reference" | "bank" | "paid_on" | "order_summary" | "department">, portalUrl?: string): string {
+  const lines = [
+    `💰 <b>Comprovativo de pagamento #${p.id}</b>`,
+    `Cliente: ${esc(p.customer_name ?? "—")}`,
+    p.customer_ref ? `WhatsApp: ${esc(p.customer_ref)}` : null,
+    `Valor indicado: <b>${kzFmt(p.amount_kz)}</b>`,
+    p.bank ? `Banco: ${esc(p.bank)}` : null,
+    p.reference ? `Referência: ${esc(p.reference)}` : null,
+    p.paid_on ? `Data: ${esc(p.paid_on)}` : null,
+    p.department ? `Secção: ${esc(DEPT_LABEL[p.department] ?? p.department)}` : null,
+    p.order_summary ? `\nPedido: ${esc(p.order_summary.slice(0, 400))}` : null,
+    `\nConfirme na conta BAI se o valor entrou antes de validar.`,
+    portalUrl ? `<a href="${portalUrl}">Abrir no portal</a>` : null,
+  ];
+  return lines.filter(Boolean).join("\n").slice(0, 1020);
+}
+
+export function productionText(p: Proof): string {
+  return [
+    `🏭 <b>Pagamento validado — iniciar produção</b>`,
+    `Pedido do comprovativo #${p.id}`,
+    `Cliente: ${esc(p.customer_name ?? "—")}${p.customer_ref ? ` (${esc(p.customer_ref)})` : ""}`,
+    p.department ? `Secção: ${esc(DEPT_LABEL[p.department] ?? p.department)}` : null,
+    p.order_summary ? `\n${esc(p.order_summary.slice(0, 800))}` : null,
+    `\nPrazo normal: 4 a 6 dias úteis a partir de hoje.`,
+  ].filter(Boolean).join("\n");
+}
+
+// ---------------- Telegram ----------------
+async function tg(method: string, body: Record<string, unknown> | FormData): Promise<any> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      ...(body instanceof FormData ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) console.error("telegram:", method, r.status, j?.description);
+    return j?.ok ? j.result : null;
+  } catch {
+    console.error("telegram: sem resposta", method);
+    return null;
+  }
+}
+export const tgCall = tg;
+
+const keyboard = (id: number) => ({
+  inline_keyboard: [[{ text: "✅ Validar pagamento", callback_data: `pay:ok:${id}` }, { text: "❌ Rejeitar", callback_data: `pay:no:${id}` }]],
+});
+
+async function downloadFile(conversationId: string, fileId: string): Promise<{ bytes: ArrayBuffer; mime: string } | null> {
+  const key = process.env.ELEVENLABS_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch(`https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}`,
+      { headers: { "xi-api-key": key }, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) return null;
+    const mime = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_MIME[mime]) return null;
+    const bytes = await r.arrayBuffer();
+    return bytes.byteLength > 0 && bytes.byteLength <= MAX_FILE_BYTES ? { bytes, mime } : null;
+  } catch {
+    return null;
+  }
+}
+
+export type ProofInput = {
+  conversationId: string; fileIds: string[]; callerId: string | null; customerName: string | null;
+  amount: number | null; reference: string | null; bank: string | null; paidOn: string | null;
+  orderSummary: string | null; department: string | null;
+};
+
+/** Regista o comprovativo, guarda o ficheiro e avisa quem valida pagamentos. Idempotente por conversa+ficheiros. */
+export async function registerProof(supa: SupabaseClient, input: ProofInput, portalUrl: string): Promise<{ id: number; duplicate: boolean; notified: number }> {
+  const files = [...new Set(input.fileIds)].slice(-3); // os mais recentes (o comprovativo acabou de chegar)
+  const { data: dup } = await supa.from("payment_proofs").select("id").eq("el_conversation_id", input.conversationId).eq("file_ids", `{${files.map((f) => `"${f}"`).join(",")}}`).maybeSingle();
+  if (dup) return { id: dup.id, duplicate: true, notified: 0 };
+
+  const phone = phoneFromCaller(input.callerId);
+  let customerId: string | null = null;
+  if (phone) {
+    const { data: c } = await supa.from("crm_customers").select("id, name").eq("phone", phone).maybeSingle();
+    customerId = c?.id ?? null;
+  }
+  const { data: row, error } = await supa.from("payment_proofs").insert({
+    el_conversation_id: input.conversationId, file_ids: files, customer_id: customerId,
+    customer_ref: phone ?? input.callerId, customer_name: input.customerName,
+    amount_kz: input.amount, reference: input.reference, bank: input.bank, paid_on: input.paidOn,
+    order_summary: input.orderSummary, department: input.department,
+  }).select("*").single();
+  if (error || !row) throw new Error(`payment_proofs: ${error?.message ?? "sem linha"}`);
+  const proof = row as Proof;
+
+  // Guarda os ficheiros no Storage privado (o mais recente é o que vai para o Telegram).
+  const stored: { path: string; bytes: ArrayBuffer; mime: string }[] = [];
+  for (const f of files) {
+    const got = await downloadFile(input.conversationId, f);
+    if (!got) continue;
+    const path = `${proof.id}/${f.replace(/[^\w.-]/g, "_")}.${ALLOWED_MIME[got.mime]}`;
+    const up = await supa.storage.from("comprovativos").upload(path, got.bytes, { contentType: got.mime, upsert: true });
+    if (!up.error) stored.push({ path, ...got });
+  }
+  if (stored.length) await supa.from("payment_proofs").update({ storage_paths: stored.map((s) => s.path) }).eq("id", proof.id);
+  if (customerId) {
+    await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Comprovativo #${proof.id} recebido no WhatsApp (${kzFmt(input.amount)}). A aguardar validação.` });
+  }
+
+  // Avisa quem valida pagamentos, com o ficheiro e os botões.
+  const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+  const caption = proofCaption(proof, portalUrl);
+  const last = stored[stored.length - 1];
+  const msgs: { chat_id: number; message_id: number }[] = [];
+  for (const r of recips ?? []) {
+    let res: any = null;
+    if (last) {
+      const fd = new FormData();
+      fd.set("chat_id", String(r.chat_id));
+      fd.set("caption", caption);
+      fd.set("parse_mode", "HTML");
+      fd.set("reply_markup", JSON.stringify(keyboard(proof.id)));
+      const isPdf = last.mime === "application/pdf";
+      fd.set(isPdf ? "document" : "photo", new Blob([last.bytes], { type: last.mime }), `comprovativo-${proof.id}.${ALLOWED_MIME[last.mime]}`);
+      res = await tg(isPdf ? "sendDocument" : "sendPhoto", fd);
+    }
+    if (!res) {
+      res = await tg("sendMessage", {
+        chat_id: r.chat_id, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard(proof.id),
+        text: `${caption}\n\n<i>Ficheiro não anexado — veja a imagem na conversa do agente.</i>`,
+      });
+    }
+    if (res?.message_id) msgs.push({ chat_id: r.chat_id, message_id: res.message_id });
+  }
+  if (msgs.length) await supa.from("payment_proofs").update({ tg_messages: msgs }).eq("id", proof.id);
+  return { id: proof.id, duplicate: false, notified: msgs.length };
+}
+
+/** Decide um comprovativo (só se ainda estiver pendente). Actualiza o Telegram e avisa a produção quando validado. */
+export async function decideProof(supa: SupabaseClient, id: number, approve: boolean, actor: string, note?: string | null):
+  Promise<{ ok: true; proof: Proof; productionNotified: number } | { ok: false; reason: "not_found" | "already_decided"; proof?: Proof }> {
+  const { data, error } = await supa.from("payment_proofs").update({
+    status: approve ? "validado" : "rejeitado", reviewed_by: actor.slice(0, 120), reviewed_at: new Date().toISOString(), review_note: note ?? null,
+  }).eq("id", id).eq("status", "pendente").select("*").maybeSingle();
+  if (error || !data) {
+    const { data: existing } = await supa.from("payment_proofs").select("*").eq("id", id).maybeSingle();
+    return existing ? { ok: false, reason: "already_decided", proof: existing as Proof } : { ok: false, reason: "not_found" };
+  }
+  const proof = data as Proof;
+
+  // Retira os botões das mensagens de todos e responde com a decisão.
+  const label = approve ? `✅ <b>Pagamento validado</b> por ${esc(actor)}` : `❌ <b>Comprovativo rejeitado</b> por ${esc(actor)}${note ? `: ${esc(note)}` : ""}`;
+  await Promise.all(proof.tg_messages.map(async (m) => {
+    await tg("editMessageReplyMarkup", { chat_id: m.chat_id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } });
+    await tg("sendMessage", { chat_id: m.chat_id, text: `${label} (#${proof.id})`, parse_mode: "HTML", reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+  }));
+
+  await supa.from("audit_logs").insert({ actor, action: approve ? "payment.validate" : "payment.reject", target: String(proof.id), details: { amount_kz: proof.amount_kz, note: note ?? null } });
+  if (proof.customer_id) {
+    await supa.from("crm_activities").insert({ customer_id: proof.customer_id, kind: "sistema", body: approve ? `Pagamento do comprovativo #${proof.id} validado por ${actor}. Produção avisada.` : `Comprovativo #${proof.id} rejeitado por ${actor}${note ? `: ${note}` : ""}.` });
+    if (approve) await supa.from("crm_customers").update({ stage: "ganho" }).eq("id", proof.customer_id);
+  }
+
+  let productionNotified = 0;
+  if (approve) {
+    const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
+    const targets = (prod ?? []).filter((r) => !proof.department || !r.department || r.department === proof.department);
+    const text = productionText(proof);
+    const sent = await Promise.all(targets.map((r) => tg("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML" })));
+    productionNotified = sent.filter(Boolean).length;
+  }
+  return { ok: true, proof, productionNotified };
+}

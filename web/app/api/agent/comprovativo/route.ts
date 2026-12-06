@@ -1,0 +1,58 @@
+import { timingSafeEqual } from "node:crypto";
+import { serviceClient } from "@/lib/staff-auth";
+import { parseKz, registerProof, DEPT_LABEL } from "@/lib/payments";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+// Ferramenta do agente ElevenLabs «registar_comprovativo»: chamada durante a conversa quando o cliente envia
+// o comprovativo no WhatsApp. Autenticada com o cabeçalho X-Luena-Tool-Secret (segredo guardado no ElevenLabs).
+function authorized(req: Request): boolean {
+  const secret = process.env.AGENT_TOOL_SECRET;
+  if (!secret) return false;
+  const got = Buffer.from(req.headers.get("x-luena-tool-secret") ?? "");
+  const want = Buffer.from(secret);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+
+export async function POST(req: Request) {
+  if (!authorized(req)) return new Response("Não autorizado", { status: 401 });
+  const supa = serviceClient();
+  if (!supa) return Response.json({ error: "configuração em falta" }, { status: 503 });
+
+  let b: Record<string, unknown> = {};
+  try { b = await req.json(); } catch { /* vazio */ }
+  const conversationId = str(b.conversation_id, 80);
+  const fileIds = Array.isArray(b.file_ids) ? b.file_ids.filter((x): x is string => typeof x === "string" && /^[\w-]{1,80}$/.test(x)) : [];
+  if (!conversationId || !/^[\w-]+$/.test(conversationId)) return Response.json({ ok: false, message: "Falta o identificador da conversa." }, { status: 400 });
+
+  // Limite por conversa (evita abuso): no máximo 5 comprovativos.
+  const { count } = await supa.from("payment_proofs").select("id", { count: "exact", head: true }).eq("el_conversation_id", conversationId);
+  if ((count ?? 0) >= 5) return Response.json({ ok: false, message: "Já recebemos vários comprovativos nesta conversa; um consultor vai rever." });
+
+  const dept = str(b.seccao, 40);
+  try {
+    const r = await registerProof(supa, {
+      conversationId, fileIds,
+      callerId: str(b.caller_id, 64),
+      customerName: str(b.nome_cliente, 120),
+      amount: parseKz(b.valor_kz),
+      reference: str(b.referencia, 80),
+      bank: str(b.banco, 60),
+      paidOn: str(b.data_pagamento, 40),
+      orderSummary: str(b.resumo_pedido, 1000),
+      department: dept && DEPT_LABEL[dept] ? dept : null,
+    }, `${new URL(req.url).origin}/equipa/painel`);
+    return Response.json({
+      ok: true,
+      message: r.duplicate
+        ? "Este comprovativo já estava registado. A equipa está a validar."
+        : `Comprovativo registado (n.º ${r.id}). A equipa vai confirmar o pagamento e, depois de validado, a produção começa.`,
+    });
+  } catch (e) {
+    console.error("comprovativo:", e instanceof Error ? e.message : e);
+    return Response.json({ ok: false, message: "Não consegui registar agora; um consultor vai confirmar manualmente." }, { status: 500 });
+  }
+}
