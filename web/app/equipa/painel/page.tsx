@@ -5,6 +5,7 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { Conversations, Customers, Overview, Pipeline, TelegramRecipients } from "./crm";
 import { Assiduidade, Equipa, Remuneracao, Salarios } from "./rh";
 import { Pagamentos } from "./pagamentos";
+import { Consultores } from "./consultores";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
@@ -18,6 +19,7 @@ const ADMIN_TABS = [
   { id: "clientes", label: "Clientes" },
   { id: "pipeline", label: "Pipeline" },
   { id: "pagamentos", label: "Pagamentos" },
+  { id: "consultores", label: "Consultores" },
   { id: "equipa", label: "Equipa" },
   { id: "salarios", label: "Salários" },
   { id: "telegram", label: "Telegram" },
@@ -79,6 +81,7 @@ export default function Painel() {
         {isAdmin && tab === "clientes" && <Customers sb={sb} me={me} focusId={focusCustomer} />}
         {isAdmin && tab === "pipeline" && <Pipeline sb={sb} me={me} openCustomer={openCustomer} />}
         {isAdmin && tab === "telegram" && <TelegramRecipients sb={sb} />}
+        {isAdmin && tab === "consultores" && <Consultores sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "pagamentos" && <Pagamentos sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "equipa" && <Equipa sb={sb} me={me} />}
         {isAdmin && tab === "salarios" && <Salarios sb={sb} me={me} />}

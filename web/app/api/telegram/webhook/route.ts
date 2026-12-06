@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { serviceClient } from "@/lib/staff-auth";
 import { decideProof, parseCallback, telegramWebhookSecret, tgCall } from "@/lib/payments";
+import { parseEscCallback, updateEscalation } from "@/lib/escalations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,9 +40,20 @@ export async function POST(req: Request) {
   // Botões dos comprovativos.
   const cq = u?.callback_query;
   if (cq && typeof cq.id === "string") {
-    const parsed = parseCallback(cq.data);
     const from = cq.from;
     const answer = (text: string) => tgCall("answerCallbackQuery", { callback_query_id: cq.id, text, show_alert: false });
+
+    // Botões das escaladas para consultor: quem recebe avisos «Consultor» pode assumir ou resolver.
+    const escAction = parseEscCallback(cq.data);
+    if (escAction && typeof from?.id === "number") {
+      const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_handoff").eq("chat_id", from.id).maybeSingle();
+      if (!who || who.status !== "approved" || !who.notify_handoff) { await answer("Sem permissão."); return new Response("ok"); }
+      const r = await updateEscalation(supa, escAction.id, escAction.action, `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`);
+      await answer(r.ok ? (escAction.action === "take" ? "Ficou consigo. Ligue ao cliente." : "Marcado como resolvido.") : r.reason);
+      return new Response("ok");
+    }
+
+    const parsed = parseCallback(cq.data);
     if (!parsed || typeof from?.id !== "number") { await answer("Acção desconhecida."); return new Response("ok"); }
 
     // Só quem está autorizado a validar pagamentos pode carregar nos botões.

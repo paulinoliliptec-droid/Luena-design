@@ -59,3 +59,17 @@ test("IBAN e titular de destino conferem com a conta oficial", async () => {
   assert.equal(holderMatches("Fama Design"), false);
   assert.equal(holderMatches(""), null);
 });
+
+test("escaladas: botões e texto do aviso", async () => {
+  const { parseEscCallback, escalationText } = await import("./escalations.ts");
+  assert.deepEqual(parseEscCallback("esc:take:5"), { action: "take", id: 5 });
+  assert.deepEqual(parseEscCallback("esc:done:12"), { action: "done", id: 12 });
+  assert.equal(parseEscCallback("esc:drop:1"), null);
+  assert.equal(parseEscCallback("pay:ok:1"), null);
+  const t = escalationText({ id: 3, customer_name: "<i>Ana</i>", customer_ref: "+244923000000", question: "Fazem bordado em bonés?", reason: "pergunta_complexa", urgency: "urgente", department: "brindes" });
+  assert.ok(t.includes("URGENTE"));
+  assert.ok(t.includes("+244923000000"));
+  assert.ok(t.includes("wa.me/244923000000"));
+  assert.ok(t.includes("&lt;i&gt;Ana"));
+  assert.ok(t.includes("Brindes"));
+});

@@ -400,3 +400,15 @@ p { margin: 0; }
 .tg-table select { font: inherit; font-size: .85rem; padding: 5px 6px; border: 1px solid #d6d9e6; border-radius: 6px; }
 @media (max-width: 760px) { .pay-dl { grid-template-columns: 1fr; } .pay-dl dt { margin-top: 6px; } }
 .pay-alert { background: #fde8e7; border-radius: 8px; padding: 10px 12px; font-weight: 600; }
+
+/* Consultores e escaladas */
+.esc-filters { position: static; padding: 8px 0; border: 0; }
+.esc-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
+.esc-item { border: 1px solid #e3e6f0; border-left: 5px solid var(--cyan); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+.esc-item.esc-urgent { border-left-color: #d92d20; }
+.esc-item header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.esc-item header small { color: var(--muted); }
+.esc-q { white-space: pre-wrap; }
+.esc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.esc-actions .crm-search { min-width: 180px; flex: 1; }
+.rh-table select { font: inherit; font-size: .85rem; padding: 5px 6px; border: 1px solid #d6d9e6; border-radius: 6px; }

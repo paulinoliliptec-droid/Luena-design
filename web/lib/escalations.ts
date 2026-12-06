@@ -1,0 +1,158 @@
+// Escalada para humanos: o agente não sabe resolver → regista a questão → avisa os consultores
+// (Telegram com botão «Eu trato» e WhatsApp por modelo aprovado pela Meta) para ligarem ao cliente.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { DEPT_LABEL, phoneFromCaller, tgCall } from "./payments.ts";
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export const REASONS: Record<string, string> = {
+  pergunta_complexa: "Pergunta que o agente não sabe responder",
+  reclamacao: "Reclamação ou problema",
+  negociacao: "Negociação de preço/condições",
+  pedido_humano: "Cliente pediu para falar com uma pessoa",
+  encomenda_existente: "Estado de uma encomenda",
+  outro: "Outro",
+};
+
+export type Escalation = {
+  id: number; el_conversation_id: string | null; customer_ref: string | null; customer_name: string | null;
+  customer_id: string | null; question: string; reason: string | null; urgency: string | null; department: string | null;
+  status: "aberta" | "em_contacto" | "resolvida"; taken_by: string | null; taken_at: string | null;
+  notifications: { telegram?: { chat_id: number; message_id: number }[]; whatsapp?: unknown[] }; created_at: string;
+};
+
+export function parseEscCallback(data: unknown): { action: "take" | "done"; id: number } | null {
+  if (typeof data !== "string") return null;
+  const m = /^esc:(take|done):(\d{1,12})$/.exec(data);
+  return m ? { action: m[1] as "take" | "done", id: Number(m[2]) } : null;
+}
+
+export function escalationText(e: Pick<Escalation, "id" | "customer_name" | "customer_ref" | "question" | "reason" | "urgency" | "department">): string {
+  const phone = e.customer_ref && /^\+\d+$/.test(e.customer_ref) ? e.customer_ref : null;
+  return [
+    `${e.urgency === "urgente" ? "🚨" : "📞"} <b>Cliente precisa de um consultor #${e.id}</b>${e.urgency === "urgente" ? " (URGENTE)" : ""}`,
+    `Cliente: ${esc(e.customer_name ?? "—")}`,
+    phone ? `Telefone: <b>${esc(phone)}</b>` : e.customer_ref ? `WhatsApp: ${esc(e.customer_ref)}` : null,
+    e.reason ? `Motivo: ${esc(REASONS[e.reason] ?? e.reason)}` : null,
+    e.department ? `Secção: ${esc(DEPT_LABEL[e.department] ?? e.department)}` : null,
+    `\n<b>Questão:</b> ${esc(e.question.slice(0, 700))}`,
+    phone ? `\n<a href="https://wa.me/${phone.replace(/\D/g, "")}">Abrir WhatsApp do cliente</a> · Ligar: ${esc(phone)}` : null,
+  ].filter(Boolean).join("\n").slice(0, 4000);
+}
+
+const keyboard = (id: number) => ({
+  inline_keyboard: [[{ text: "📞 Eu trato / vou ligar", callback_data: `esc:take:${id}` }, { text: "✅ Resolvido", callback_data: `esc:done:${id}` }]],
+});
+
+/** Envia o modelo WhatsApp aprovado ao consultor (só se o modelo estiver configurado). */
+async function sendWhatsAppTemplate(to: string, params: { consultor: string; cliente: string; telefone: string; assunto: string }):
+  Promise<{ ok: boolean; conversation_id?: string; error?: string }> {
+  const key = process.env.ELEVENLABS_API_KEY, agent = process.env.ELEVENLABS_AGENT_ID;
+  const template = process.env.WHATSAPP_ESCALATION_TEMPLATE, phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const lang = process.env.WHATSAPP_ESCALATION_TEMPLATE_LANG || "pt_PT";
+  if (!key || !agent || !template || !phoneId) return { ok: false, error: "modelo WhatsApp não configurado" };
+  const text = (v: string) => v.replace(/[\n\t]+/g, " ").replace(/ {4,}/g, "   ").slice(0, 900) || "—";
+  try {
+    const r = await fetch("https://api.elevenlabs.io/v1/convai/whatsapp/outbound-message", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "xi-api-key": key },
+      body: JSON.stringify({
+        whatsapp_phone_number_id: phoneId,
+        whatsapp_user_id: to.replace(/\D/g, ""),
+        template_name: template,
+        template_language_code: lang,
+        template_params: [{
+          type: "body",
+          parameters: [
+            { type: "text", text: text(params.consultor) },
+            { type: "text", text: text(params.cliente) },
+            { type: "text", text: text(params.telefone) },
+            { type: "text", text: text(params.assunto) },
+          ],
+        }],
+        agent_id: agent,
+        // Se o consultor responder, o agente sabe que fala com a equipa e não com um cliente.
+        conversation_initiation_client_data: { dynamic_variables: { modo_conversa: "consultor_interno" } },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, conversation_id: j.conversation_id } : { ok: false, error: `HTTP ${r.status}` };
+  } catch {
+    return { ok: false, error: "sem resposta" };
+  }
+}
+
+export type EscalationInput = {
+  conversationId: string | null; callerId: string | null; customerName: string | null;
+  question: string; reason: string | null; urgency: string | null; department: string | null;
+};
+
+export async function registerEscalation(supa: SupabaseClient, input: EscalationInput): Promise<{ id: number; telegram: number; whatsapp: number; duplicate: boolean }> {
+  // Evita repetir a mesma escalada na mesma conversa (o agente pode chamar duas vezes).
+  if (input.conversationId) {
+    const { data: open } = await supa.from("escalations").select("id").eq("el_conversation_id", input.conversationId).neq("status", "resolvida").maybeSingle();
+    if (open) return { id: open.id, telegram: 0, whatsapp: 0, duplicate: true };
+  }
+  const phone = phoneFromCaller(input.callerId);
+  let customerId: string | null = null;
+  if (phone) {
+    const { data: c } = await supa.from("crm_customers").select("id").eq("phone", phone).maybeSingle();
+    customerId = c?.id ?? null;
+  }
+  const { data: row, error } = await supa.from("escalations").insert({
+    el_conversation_id: input.conversationId, customer_ref: phone ?? input.callerId, customer_name: input.customerName,
+    customer_id: customerId, question: input.question, reason: input.reason, urgency: input.urgency, department: input.department,
+  }).select("*").single();
+  if (error || !row) throw new Error(`escalations: ${error?.message ?? "sem linha"}`);
+  const e = row as Escalation;
+  if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} para consultor: ${input.question.slice(0, 300)}` });
+
+  // Telegram: quem recebe avisos de "Consultor" (notify_handoff).
+  const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
+  const text = escalationText(e);
+  const tg: { chat_id: number; message_id: number }[] = [];
+  for (const r of recips ?? []) {
+    const res = await tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard(e.id) });
+    if (res?.message_id) tg.push({ chat_id: r.chat_id, message_id: res.message_id });
+  }
+
+  // WhatsApp: consultores registados pelo admin (filtra por secção quando a escalada tem secção).
+  const { data: contacts } = await supa.from("escalation_contacts").select("id, name, phone, department").eq("active", true).eq("notify_whatsapp", true);
+  const targets = (contacts ?? []).filter((c) => !e.department || !c.department || c.department === e.department);
+  const wa: unknown[] = [];
+  for (const c of targets) {
+    const res = await sendWhatsAppTemplate(c.phone, {
+      consultor: c.name, cliente: e.customer_name ?? "Cliente", telefone: phone ?? e.customer_ref ?? "—", assunto: e.question,
+    });
+    wa.push({ contact_id: c.id, ...res });
+  }
+  await supa.from("escalations").update({ notifications: { telegram: tg, whatsapp: wa } }).eq("id", e.id);
+  return { id: e.id, telegram: tg.length, whatsapp: wa.filter((w: any) => w.ok).length, duplicate: false };
+}
+
+/** Consultor assume (vai ligar) ou marca como resolvido. Actualiza as mensagens Telegram de todos. */
+export async function updateEscalation(supa: SupabaseClient, id: number, action: "take" | "done", actor: string, note?: string | null):
+  Promise<{ ok: true; e: Escalation } | { ok: false; reason: string }> {
+  const patch = action === "take"
+    ? { status: "em_contacto", taken_by: actor.slice(0, 120), taken_at: new Date().toISOString() }
+    : { status: "resolvida", resolved_at: new Date().toISOString(), resolution_note: note ?? null };
+  let q = supa.from("escalations").update(patch).eq("id", id);
+  q = action === "take" ? q.eq("status", "aberta") : q.neq("status", "resolvida");
+  const { data } = await q.select("*").maybeSingle();
+  if (!data) {
+    const { data: cur } = await supa.from("escalations").select("status, taken_by").eq("id", id).maybeSingle();
+    return { ok: false, reason: cur ? (cur.status === "resolvida" ? "Já está resolvida." : `Já está com ${cur.taken_by ?? "outra pessoa"}.`) : "Não encontrada." };
+  }
+  const e = data as Escalation;
+  const label = action === "take" ? `📞 <b>${esc(actor)}</b> vai tratar deste cliente (#${id}).` : `✅ Escalada #${id} resolvida por <b>${esc(actor)}</b>.`;
+  await Promise.all((e.notifications.telegram ?? []).map(async (m) => {
+    await tgCall("editMessageReplyMarkup", {
+      chat_id: m.chat_id, message_id: m.message_id,
+      reply_markup: action === "take" ? { inline_keyboard: [[{ text: "✅ Resolvido", callback_data: `esc:done:${id}` }]] } : { inline_keyboard: [] },
+    });
+    await tgCall("sendMessage", { chat_id: m.chat_id, text: label, parse_mode: "HTML", reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+  }));
+  await supa.from("audit_logs").insert({ actor, action: `escalation.${action}`, target: String(id), details: { note: note ?? null } });
+  return { ok: true, e };
+}
