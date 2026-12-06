@@ -8,7 +8,9 @@ type P = {
   price_kz: number | null; bulk_min_qty: number | null; bulk_price_kz: number | null; quote_only: boolean;
   agent_notes: string | null; active: boolean; sort: number; route_id?: number | null; updated_at?: string; updated_by?: string | null; reference_paths?: string[];
 };
-type H = { id: number; product_name: string; old_price_kz: number | null; new_price_kz: number | null; old_bulk_price_kz: number | null; new_bulk_price_kz: number | null; changed_by: string | null; changed_at: string };
+type S = { id: number; product_id: number; effective_on: string; price_kz: number | null; bulk_price_kz: number | null; bulk_min_qty: number | null; created_by: string | null };
+const todayLuanda = () => new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
+type H = { effective_on?: string | null; id: number; product_name: string; old_price_kz: number | null; new_price_kz: number | null; old_bulk_price_kz: number | null; new_bulk_price_kz: number | null; changed_by: string | null; changed_at: string };
 const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
 const EMPTY: P = { name: "", category: "", description: "", unit: "unidade", price_kz: null, bulk_min_qty: null, bulk_price_kz: null, quote_only: false, agent_notes: "", active: true, sort: 100 };
 
@@ -18,14 +20,18 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
   const [edit, setEdit] = useState<P | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sched, setSched] = useState<S[]>([]);
+  const [effective, setEffective] = useState("");
   const [routes, setRoutes] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => { sb.from("production_routes").select("id, name").eq("active", true).order("id").then(({ data }) => setRoutes(data ?? [])); }, [sb]);
 
   const load = useCallback(async () => {
-    const [{ data: p }, { data: h }] = await Promise.all([
+    const [{ data: p }, { data: h }, { data: sc }] = await Promise.all([
       sb.from("catalog_products").select("*").order("active", { ascending: false }).order("sort").order("name"),
       sb.from("catalog_price_history").select("*").order("changed_at", { ascending: false }).limit(15),
+      sb.from("catalog_price_schedule").select("*").is("applied_at", null).is("cancelled_at", null).order("effective_on"),
     ]);
+    setSched((sc as S[]) ?? []);
     setList((p as P[]) ?? []);
     setHist((h as H[]) ?? []);
   }, [sb]);
@@ -34,6 +40,17 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
   async function save(p: P) {
     setBusy(true); setMsg(null);
     const { data } = await sb.auth.getSession();
+    // Preço com data futura: guarda o resto já e agenda o preço novo para essa data (aplicado à meia-noite de Luanda).
+    const orig = p.id ? list?.find((x) => x.id === p.id) : undefined;
+    const priceChanged = orig && (orig.price_kz !== p.price_kz || orig.bulk_price_kz !== p.bulk_price_kz || orig.bulk_min_qty !== p.bulk_min_qty);
+    if (orig && priceChanged && effective && effective > todayLuanda()) {
+      const { error } = await sb.from("catalog_price_schedule").insert({
+        product_id: orig.id, effective_on: effective, price_kz: p.quote_only ? null : p.price_kz, bulk_price_kz: p.quote_only ? null : p.bulk_price_kz,
+        bulk_min_qty: p.quote_only ? null : p.bulk_min_qty, created_by: data.session?.user.email ?? "admin",
+      });
+      if (error) { setBusy(false); setMsg({ ok: false, text: "Não foi possível agendar o preço." }); return; }
+      p = { ...p, price_kz: orig.price_kz, bulk_price_kz: orig.bulk_price_kz, bulk_min_qty: orig.bulk_min_qty, quote_only: orig.quote_only };
+    }
     const r = await fetch("/api/catalogo", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
@@ -41,7 +58,8 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
     });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
-    if (r.ok) { setMsg({ ok: true, text: `«${j.product.name}» guardado. O agente já usa estes valores.` }); setEdit(null); load(); }
+    const scheduled = orig && priceChanged && effective && effective > todayLuanda();
+    if (r.ok) { setMsg({ ok: true, text: scheduled ? `«${j.product.name}» guardado. O preço novo entra em vigor a ${effective.split("-").reverse().join("/")}; até lá o agente usa o preço actual.` : `«${j.product.name}» guardado. O agente já usa estes valores.` }); setEdit(null); setEffective(""); load(); }
     else setMsg({ ok: false, text: j.error ?? "Não foi possível guardar." });
   }
 
@@ -69,6 +87,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
                 <label>Preço por unidade (Kz)<input type="number" min={0} value={edit.price_kz ?? ""} onChange={(e) => set("price_kz", numOrNull(e.target.value))} /></label>
                 <label>Preço de quantidade a partir de (unid.)<input type="number" min={2} value={edit.bulk_min_qty ?? ""} onChange={(e) => set("bulk_min_qty", numOrNull(e.target.value))} placeholder="ex.: 11" /></label>
                 <label>Preço de quantidade (Kz)<input type="number" min={0} value={edit.bulk_price_kz ?? ""} onChange={(e) => set("bulk_price_kz", numOrNull(e.target.value))} /></label>
+                {edit.id ? <label>Entra em vigor<input type="date" min={todayLuanda()} value={effective} onChange={(e) => setEffective(e.target.value)} /><small>Vazio ou hoje = já. Data futura = o preço muda nesse dia à meia-noite.</small></label> : null}
               </div>
             )}
             <label>Descrição (o agente pode dizer ao cliente)<input value={edit.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
@@ -108,6 +127,21 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
         )}
       </section>
 
+      {sched.length > 0 && (
+        <section className="rh-panel">
+          <h2>Preços agendados</h2>
+          <ul className="rh-events">
+            {sched.map((x) => (
+              <li key={x.id}>
+                A partir de <b>{x.effective_on.split("-").reverse().join("/")}</b> · <b>{list?.find((p) => p.id === x.product_id)?.name ?? `#${x.product_id}`}</b>: {x.price_kz == null ? "orçamento à medida" : kz(x.price_kz)}{x.bulk_min_qty ? ` (a partir de ${x.bulk_min_qty}: ${kz(x.bulk_price_kz)})` : ""}
+                <small> · {x.created_by ?? "—"}</small>{" "}
+                <button className="link-btn" onClick={async () => { await sb.from("catalog_price_schedule").update({ cancelled_at: new Date().toISOString() }).eq("id", x.id); load(); }}>cancelar</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="rh-panel">
         <h2>Histórico de preços</h2>
         {hist.length === 0 ? <p className="staff-note">Sem alterações.</p> : (
@@ -116,7 +150,7 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
               <li key={h.id}>
                 {new Date(h.changed_at).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" })} · <b>{h.product_name}</b>: {h.old_price_kz == null && h.old_bulk_price_kz == null ? `criado com ${kz(h.new_price_kz)}` : `${kz(h.old_price_kz)} → ${kz(h.new_price_kz)}`}
                 {(h.old_bulk_price_kz != null || h.new_bulk_price_kz != null) && h.old_price_kz != null ? ` (quantidade: ${kz(h.old_bulk_price_kz)} → ${kz(h.new_bulk_price_kz)})` : ""}
-                <small> · {h.changed_by ?? "—"}</small>
+                <small> · {h.changed_by ?? "—"}{h.effective_on ? ` · em vigor desde ${h.effective_on.split("-").reverse().join("/")}` : ""}</small>
               </li>
             ))}
           </ul>
@@ -130,6 +164,8 @@ export function Catalogo({ sb }: { sb: SupabaseClient }) {
 function Referencias({ sb, productId, paths, onChange }: { sb: SupabaseClient; productId: number; paths: string[]; onChange: (p: string[]) => void }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [sched, setSched] = useState<S[]>([]);
+  const [effective, setEffective] = useState("");
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     if (!paths.length) { setUrls({}); return; }

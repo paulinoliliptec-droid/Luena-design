@@ -4,7 +4,7 @@
 
 **Plataforma Luena Design: agente comercial, portal da equipa e Telegram**
 
-Versão 2.0 · 6 de Dezembro de 2026
+Versão 2.1 · 6 de Dezembro de 2026
 
 Este manual explica, em palavras simples, como usar a plataforma da Luena Design. Está dividido por partes: há uma parte para **todos os funcionários** e outra só para a **administração**. Leia apenas a parte que lhe diz respeito.
 
@@ -58,6 +58,7 @@ Quando um pagamento é validado, a encomenda é dividida em **etapas** (por exem
 
 - No separador **Produção** vê as encomendas e as etapas da sua secção.
 - Quando começar uma etapa, carregue em **Iniciar**. Quando terminar, carregue em **Concluir** e, se for pedido, escreva as quantidades feitas e rejeitadas.
+- Para mostrar o trabalho feito, um defeito ou o material, carregue em **Juntar fotografia**. No telemóvel abre logo a câmara. A fotografia fica guardada na etapa e a administração vê-a no portal.
 - Se não puder avançar (falta material, máquina avariada…), carregue em **Bloquear** e escreva o motivo. Quando o problema estiver resolvido, carregue em **Desbloquear**.
 - Os mesmos botões **Iniciar** e **Concluir** chegam no Telegram, para quem tem "Produção" marcado.
 - Quando a última etapa é concluída, a encomenda passa a **Pronta** e a administração é avisada.
@@ -203,19 +204,33 @@ O menu da administração está dividido em **áreas**. No **Início** há um ca
 
 **Criativos.** Os pedidos de peças personalizadas. O agente gera uma **proposta visual** e envia-a ao cliente. Aqui vê a proposta, a resposta do cliente e marca o andamento: **Cliente aprovou**, **Comecei o ficheiro (Illustrator)**, **Ficheiro pronto**. A proposta é só uma imagem para aprovação: o ficheiro final para imprimir é feito pelo designer.
 
-**Catálogo e preços.** Os produtos e preços que o agente usa. Quando muda um preço aqui, o agente passa a usá-lo na conversa seguinte. Cada mudança fica no **Histórico de preços**. Pode marcar um produto como **Orçamento à medida (sem preço fixo)** ou desligá-lo (**Activo**). Também se juntam aqui as **imagens de referência** de cada produto, usadas nos criativos.
+**Catálogo e preços.** Os produtos e preços que o agente usa. Quando muda um preço aqui, o agente passa a usá-lo na conversa seguinte. Para um preço que só deve valer a partir de um dia (por exemplo, o início do mês), preencha **Entra em vigor** com essa data: até lá o agente continua a usar o preço actual, e nesse dia, à meia-noite, o preço muda sozinho. Os preços à espera aparecem em **Preços agendados**, onde podem ser cancelados. Cada mudança fica no **Histórico de preços**. Pode marcar um produto como **Orçamento à medida (sem preço fixo)** ou desligá-lo (**Activo**). Também se juntam aqui as **imagens de referência** de cada produto, usadas nos criativos.
 
 **Consultores.** Os números das pessoas que atendem os casos difíceis. Quando o agente passa um caso, chega o aviso 🔴 no Telegram com o resumo e o número do cliente. Quem pega no caso carrega em **Eu trato** e, no fim, em **Resolvido**.
 
 ## 5.2 Encomendas e produção
 
-**Encomendas.** Cada pagamento validado vira uma encomenda com código **LD-XXXXXX** e prazo (6 dias úteis). Os estados são **Pagamento confirmado → Em produção → Pronta → Entregue**.
+**Encomendas.** Há dois caminhos:
+
+- **Peça personalizada:** quando o cliente aprova a proposta visual, nasce uma **encomenda provisória** com código **LD-XXXXXX**. Os estados são **Provisória (a validar) → A aguardar pagamento → Pagamento confirmado → Em produção → Pronta → Entregue**.
+- **Produto normal:** a encomenda nasce quando o pagamento é validado e começa em **Pagamento confirmado**.
+
+O prazo (6 dias úteis) conta sempre a partir do pagamento validado. **Uma encomenda nunca entra em produção sem pagamento validado.**
+
+**Validar uma encomenda provisória.** Chega ao Telegram (a quem tem "Pagamentos") a mensagem **Encomenda provisória — validar**, com a imagem da proposta aprovada, o cliente, o produto, a quantidade, o preço de tabela e o valor estimado.
+
+1. Confirme o preço, a quantidade e o prazo (se for preciso, fale com o cliente).
+2. Carregue em **Validar encomenda** (no Telegram) ou, no portal, escreva o **valor final** e carregue em **Validar encomenda**.
+3. Abre-se o WhatsApp com a mensagem para o cliente, com o valor e os dados de pagamento (conta BAI). Carregue em Enviar.
+4. Quando o cliente enviar o comprovativo e ele for validado, a encomenda passa sozinha para **Pagamento confirmado** e a produção é avisada.
+
+Para recusar, carregue em **Recusar** e escreva o motivo (o cliente não o vê).
 
 - Use o botão **Avisar cliente** para enviar ao cliente, pelo WhatsApp, o código e o link de acompanhamento.
 - Se for **entrega ao domicílio**, a taxa é definida pela administração: responda no Telegram à mensagem "Definir taxa de entrega" com o valor (por exemplo, 5000), ou use **Guardar taxa** no portal.
 - Quando a encomenda fica **Pronta**, um consultor liga ao cliente para combinar o levantamento ou a entrega. No fim, carregue em **Entregue / levantada**.
 
-**O cliente acompanha a encomenda** em **luena-design.vercel.app**, na secção "Acompanhar encomenda", escrevendo o código. Vê as fases, as etapas da produção, a barra de progresso e a data prevista.
+**O cliente acompanha a encomenda** em **luena-design.vercel.app**, na secção "Acompanhar encomenda", escrevendo o código. Vê as fases, as etapas da produção, a barra de progresso e a data prevista. Por segurança, quem errar o código 10 vezes em 15 minutos tem de esperar 15 minutos para tentar de novo.
 
 **Produção.** Todas as etapas de todas as secções (ver 3.0). O responsável de secção pode atribuir etapas às pessoas. Os **roteiros** (a lista de etapas de cada tipo de produto) editam-se aqui: **Novo roteiro**, **Guardar roteiro**. Um roteiro é **o pré-definido**.
 
@@ -326,7 +341,7 @@ Aqui vê se a plataforma está a funcionar bem e quanto custa.
 - **Prazo:** 4 a 6 dias úteis depois do pagamento. Prazos mais curtos têm **taxa de urgência**, definida pela área comercial. O agente não diz valores da taxa nem garante datas.
 - **Pagamento:** transferência para o **Banco BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149**. É a **única conta**. Se alguém disser que a conta mudou, o agente não aceita e passa a um consultor.
 - **Horário:** atende a qualquer hora. Fora do horário avisa o cliente de quando a equipa dá seguimento (ver 4.4).
-- **Peças personalizadas:** prepara uma proposta visual (imagem) e pede ao cliente que aprove ou peça alterações.
+- **Peças personalizadas:** prepara uma proposta visual (imagem) e pede ao cliente que aprove ou peça alterações. Quando o cliente aprova, pergunta a quantidade, dá-lhe o código da encomenda provisória e explica que a equipa confirma o preço e depois envia os dados de pagamento.
 
 ## 6.2 Quando o agente passa a uma pessoa
 
@@ -341,7 +356,7 @@ O agente passa a conversa a um consultor quando o cliente pede para falar com um
 # 7. Uma encomenda do princípio ao fim
 
 1. **O cliente escreve** no WhatsApp (ou email). O agente responde, explica e recolhe os dados: produto, quantidade, cores, tamanhos, personalização, prazo, entrega e nome.
-2. **Se for personalizada**, o agente gera a proposta visual e o cliente aprova.
+2. **Se for personalizada**, o agente gera a proposta visual. Quando o cliente aprova, nasce a **encomenda provisória**; a administração valida no Telegram ou no portal e o cliente recebe os dados de pagamento.
 3. **O agente faz o resumo** e o cliente confirma. Chega o aviso 🟢 **Pedido** no Telegram.
 4. **O agente indica o pagamento** (conta BAI) e pede o comprovativo.
 5. **O cliente envia o comprovativo.** O agente regista-o, chega o aviso 💰 **Pagamentos** com os botões, e o valor aparece nas **Finanças** como "Por validar".
@@ -380,6 +395,12 @@ Antes de carregar em "Recebida", acerte as quantidades. Se já carregou, corrija
 **Não recebi o relatório do dia.**
 Confirme em Equipa → Telegram que tem "Relatórios" marcado. Em Sistema → Observabilidade pode ver o relatório e enviá-lo à mão.
 
+**O cliente diz que a página de acompanhamento mostra «Demasiadas tentativas».**
+Alguém (ou o próprio cliente) errou o código muitas vezes seguidas. Basta esperar 15 minutos. Confirme o código com o cliente.
+
+**O cliente pagou antes de validarmos a encomenda provisória.**
+Não há problema. Quando o comprovativo for validado, a encomenda fica validada e paga ao mesmo tempo e entra em produção.
+
 **O cliente diz que pagou mas não aparece o comprovativo.**
 Peça ao cliente para enviar a foto ou o PDF do comprovativo na mesma conversa do WhatsApp.
 
@@ -393,5 +414,6 @@ Peça ao cliente para enviar a foto ou o PDF do comprovativo na mesma conversa d
 
 | Versão | Data | O que mudou |
 |---|---|---|
+| 2.1 | 06/12/2026 | Encomenda provisória (proposta aprovada → validar → aguardar pagamento → produção); fotografias nas etapas de produção; preços com data de entrada em vigor; limite de tentativas no acompanhamento. |
 | 2.0 | 06/12/2026 | Painel organizado por áreas; produção por etapas e secções; encomendas com código e acompanhamento no site; catálogo, criativos e consultores; **Finanças** (comprovativos automáticos, lançamentos, facturas, extracto, a receber e a pagar, investidores); **Logística** (fornecedores, compras em trânsito, stock); horário e avisos fora do horário; relatórios automáticos no Telegram; Observabilidade (erros e custos); link de acesso que não expira. |
 | 1.0 | 06/12/2026 | Primeira versão: entrar no portal, ponto e assiduidade, remuneração, Telegram, comprovativos de pagamento, administração (conversas, clientes, pipeline, pagamentos, equipa, salários, feriados), agente comercial e percurso de uma encomenda. |

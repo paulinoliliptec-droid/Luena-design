@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { headers } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
+import { serviceClient } from "@/lib/staff-auth";
+import { clientIp, ipHash, isBlocked, recentFails, recordAttempt, TRACK_WINDOW_MIN } from "@/lib/track-limit";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Acompanhar encomenda · Luena Design", robots: { index: false, follow: false } };
@@ -24,17 +27,25 @@ const STEPS = [
 const fmt = (s: string) => new Date(s).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Luanda" });
 const kz = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`;
 
-async function load(code: string): Promise<Track | null> {
+async function load(code: string): Promise<Track | null | "bloqueado"> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key || !/^LD-[A-Z0-9]{6}$/i.test(code)) return null;
+  if (!url || !key) return null;
+  // Limite de tentativas falhadas por endereço (protege os códigos de quem tenta adivinhar).
+  const svc = serviceClient();
+  const hash = svc ? ipHash(clientIp(await headers()), process.env.CRON_SECRET ?? "luena") : null;
+  if (svc && hash && isBlocked(await recentFails(svc, hash))) return "bloqueado";
+  if (!/^LD-[A-Z0-9]{6}$/i.test(code)) { if (svc && hash) await recordAttempt(svc, hash, false); return null; }
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const { data } = await sb.rpc("track_order", { p_code: code });
+  if (svc && hash) await recordAttempt(svc, hash, Boolean(data));
   return (data as Track) ?? null;
 }
 
 export default async function Encomenda({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
-  const t = await load(decodeURIComponent(code));
+  const res = await load(decodeURIComponent(code));
+  const blocked = res === "bloqueado";
+  const t = blocked ? null : res;
   const reached = new Map((t?.events ?? []).map((e) => [e.status, e.at]));
   const steps = t && (reached.has("provisoria") || t.status === "provisoria" || t.status === "aguarda_pagamento") ? [...PRE_STEPS, ...STEPS] : STEPS;
   const current = t ? steps.findIndex((x) => x.s === t.status) : -1;
@@ -47,7 +58,13 @@ export default async function Encomenda({ params }: { params: Promise<{ code: st
         <Link href="/"><img src="/logo-luena.svg" alt="Luena Design" width={64} height={60} /></Link>
         <div><h1>Acompanhar encomenda</h1><p>A qualidade próxima de si</p></div>
       </header>
-      {!t ? (
+      {blocked ? (
+        <section className="track-card">
+          <h2>Demasiadas tentativas</h2>
+          <p>Por segurança, espere {TRACK_WINDOW_MIN} minutos e tente de novo. Se tiver dúvidas sobre o código, fale connosco no WhatsApp.</p>
+          <a className="btn btn-wa btn-sm" href="https://wa.me/244944692292">Falar connosco no WhatsApp</a>
+        </section>
+      ) : !t ? (
         <section className="track-card">
           <h2>Encomenda não encontrada</h2>
           <p>Confirme o código que recebeu no WhatsApp (formato LD-XXXXXX).</p>

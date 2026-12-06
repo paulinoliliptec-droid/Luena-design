@@ -28,6 +28,16 @@ export async function GET(req: Request) {
   const ids = (orders ?? []).map((o) => o.id);
   const { data: tasks } = ids.length ? await supa.from("production_tasks").select("*").in("order_id", ids).order("seq") : { data: [] as Task[] };
 
+  // Fotografias das etapas: URLs assinados válidos por 1 hora (o bucket é privado).
+  const allPaths = ((tasks ?? []) as (Task & { photo_paths?: string[] })[]).flatMap((t) => t.photo_paths ?? []);
+  const signed = new Map<string, string>();
+  if (allPaths.length) {
+    const { data: urls } = await supa.storage.from("producao").createSignedUrls(allPaths, 3600);
+    for (const u of urls ?? []) if (u.path && u.signedUrl) signed.set(u.path, u.signedUrl);
+  }
+  for (const t of (tasks ?? []) as (Task & { photo_paths?: string[]; photos?: { path: string; url: string }[] })[]) {
+    t.photos = (t.photo_paths ?? []).filter((p) => signed.has(p)).map((p) => ({ path: p, url: signed.get(p)! }));
+  }
   const byOrder = new Map<number, Task[]>();
   for (const t of (tasks ?? []) as Task[]) byOrder.set(t.order_id, [...(byOrder.get(t.order_id) ?? []), t]);
   const list = (orders ?? []).map((o) => {

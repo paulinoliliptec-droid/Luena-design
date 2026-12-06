@@ -540,3 +540,7 @@ button.kpi { font: inherit; text-align: left; cursor: pointer; }
 .obs-bar span { display: block; height: 8px; border-radius: 999px; background: var(--cyan); min-width: 2px; }
 .obs-msg { font-size: .78rem; white-space: pre-wrap; word-break: break-word; }
 .obs-report { white-space: pre-wrap; background: #f8f9fc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font: .86rem/1.5 var(--font-body, inherit); max-height: 520px; overflow: auto; }
+
+/* Fotografias das etapas de produção */
+.prod-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.prod-photos img { width: 88px; height: 88px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }

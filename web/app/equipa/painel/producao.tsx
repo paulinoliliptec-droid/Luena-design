@@ -9,6 +9,7 @@ type Task = {
   id: number; order_id: number; seq: number; label: string; department: string | null; status: "pendente" | "em_curso" | "concluida";
   started_at: string | null; finished_at: string | null; started_by: string | null; finished_by: string | null; note: string | null;
   assigned_to: string | null; qty_planned: number | null; qty_done: number | null; qty_rejected: number | null; blocked: boolean; block_reason: string | null;
+  photos?: { path: string; url: string }[];
 };
 type POrder = {
   id: number; code: string; customer_name: string | null; summary: string | null; status: string; due_date: string | null;
@@ -112,7 +113,7 @@ export function Producao({ sb }: { sb: SupabaseClient }) {
                 )}
 
                 {o.tasks.filter((t) => t.id === open).map((t) => (
-                  <TaskPanel key={t.id} t={t} isCurrent={t.id === o.current_task_id} mayAct={mayAct(t) && !history} canAssign={canAssign && !history} d={d} name={name} busy={busy} act={act} />
+                  <TaskPanel key={t.id} t={t} isCurrent={t.id === o.current_task_id} mayAct={mayAct(t) && !history} canAssign={canAssign && !history} d={d} name={name} busy={busy} act={act} sb={sb} reload={load} />
                 ))}
 
                 {isAdmin && !history && (
@@ -136,10 +137,23 @@ export function Producao({ sb }: { sb: SupabaseClient }) {
   );
 }
 
-function TaskPanel({ t, isCurrent, mayAct, canAssign, d, name, busy, act }: {
+function TaskPanel({ t, isCurrent, mayAct, canAssign, d, name, busy, act, sb, reload }: {
   t: Task; isCurrent: boolean; mayAct: boolean; canAssign: boolean; d: Data; name: (u: string | null) => string | null; busy: boolean;
-  act: (b: Record<string, unknown>, ok: (j: any) => string) => Promise<boolean>;
+  act: (b: Record<string, unknown>, ok: (j: any) => string) => Promise<boolean>; sb: SupabaseClient; reload: () => void;
 }) {
+  const [photoMsg, setPhotoMsg] = useState<string | null>(null);
+  async function uploadPhoto(files: FileList | null) {
+    const f = files?.[0];
+    if (!f) return;
+    setPhotoMsg("A enviar…");
+    const { data } = await sb.auth.getSession();
+    const fd = new FormData();
+    fd.set("task_id", String(t.id)); fd.set("file", f);
+    const r = await fetch("/api/producao/foto", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: fd });
+    const j = await r.json().catch(() => ({}));
+    setPhotoMsg(r.ok ? "Fotografia guardada." : j.error ?? "Não foi possível enviar.");
+    if (r.ok) reload();
+  }
   const [q, setQ] = useState({ qty_planned: t.qty_planned ?? "", qty_done: t.qty_done ?? "", qty_rejected: t.qty_rejected ?? "", note: t.note ?? "" });
   const [reason, setReason] = useState("");
   const [mat, setMat] = useState({ material_id: "", qty: "" });
@@ -156,6 +170,17 @@ function TaskPanel({ t, isCurrent, mayAct, canAssign, d, name, busy, act }: {
         <dt>Responsável</dt><dd>{name(t.assigned_to) ?? "—"}</dd>
         <dt>Quantidades</dt><dd>planeadas {t.qty_planned ?? "—"} · concluídas {t.qty_done ?? "—"} · rejeitadas {t.qty_rejected ?? "—"}{pending != null ? ` · pendentes ${pending}` : ""}</dd>
       </dl>
+      {(t.photos?.length ?? 0) > 0 && (
+        <div className="prod-photos" aria-label="Fotografias da etapa">
+          {t.photos!.map((p) => <a key={p.path} href={p.url} target="_blank" rel="noopener"><img src={p.url} alt={`Fotografia da etapa ${t.label}`} loading="lazy" /></a>)}
+        </div>
+      )}
+      {mayAct && (
+        <div className="esc-actions">
+          <label className="btn btn-sm btn-ghost">📷 Juntar fotografia<input type="file" accept="image/*" capture="environment" hidden onChange={(e) => { uploadPhoto(e.target.files); e.target.value = ""; }} /></label>
+          {photoMsg && <small role="status">{photoMsg}</small>}
+        </div>
+      )}
       {mayAct && (
         <>
           <div className="esc-actions">
