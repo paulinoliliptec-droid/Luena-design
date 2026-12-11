@@ -51,6 +51,38 @@ export function phoneFromCaller(v: unknown): string | null {
   return d.length >= 9 && d.length <= 15 ? `+${d}` : null;
 }
 
+/** O system__caller_id é o número da própria Luena (acontece nas conversas iniciadas por um modelo de saída)? */
+export function isOwnNumber(v: unknown, env: Record<string, string | undefined> = process.env): boolean {
+  if (typeof v !== "string" || !v.trim()) return false;
+  const d = v.replace(/\D/g, "");
+  const own = [env.WHATSAPP_PHONE_NUMBER_ID, env.WHATSAPP_OWN_NUMBER ?? "244944692292"].map((x) => (x ?? "").replace(/\D/g, "")).filter(Boolean);
+  return own.includes(d);
+}
+
+/** Número do cliente a partir da conversa ElevenLabs (metadata.whatsapp). */
+export function phoneFromConversation(conv: any): string | null {
+  const w = conv?.metadata?.whatsapp;
+  return phoneFromCaller(w?.whatsapp_user_id) ?? phoneFromCaller(w?.recipient?.phone) ?? null;
+}
+
+/**
+ * Número WhatsApp do cliente. Nas conversas iniciadas por nós (modelo de saída) o system__caller_id traz o
+ * identificador do número da Luena e não o do cliente: nesse caso, ou quando falta, lê-o da conversa.
+ */
+export async function resolveCustomerPhone(callerId: string | null, conversationId: string | null): Promise<string | null> {
+  const direct = isOwnNumber(callerId) ? null : phoneFromCaller(callerId);
+  if (direct) return direct;
+  const key = process.env.ELEVENLABS_API_KEY;
+  if (!key || !conversationId || !/^[\w-]+$/.test(conversationId)) return null;
+  try {
+    const r = await fetch(`https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(conversationId)}`,
+      { headers: { "xi-api-key": key }, signal: AbortSignal.timeout(15_000) });
+    return r.ok ? phoneFromConversation(await r.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Conta oficial da Luena Design (BAI). O comprovativo só é válido se o destino for esta conta.
 export const OFFICIAL_IBAN_DIGITS = "004000006111572710149";
 export const OFFICIAL_HOLDER = "Luena Design";
@@ -166,7 +198,7 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
   const { data: dup } = await supa.from("payment_proofs").select("id").eq("el_conversation_id", input.conversationId).eq("file_ids", `{${files.map((f) => `"${f}"`).join(",")}}`).maybeSingle();
   if (dup) return { id: dup.id, duplicate: true, notified: 0 };
 
-  const phone = phoneFromCaller(input.callerId);
+  const phone = await resolveCustomerPhone(input.callerId, input.conversationId);
   let customerId: string | null = null;
   if (phone) {
     const { data: c } = await supa.from("crm_customers").select("id, name").eq("phone", phone).maybeSingle();
@@ -174,7 +206,7 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
   }
   const { data: row, error } = await supa.from("payment_proofs").insert({
     el_conversation_id: input.conversationId, file_ids: files, customer_id: customerId,
-    customer_ref: phone ?? input.callerId, customer_name: input.customerName,
+    customer_ref: phone ?? (isOwnNumber(input.callerId) ? null : input.callerId), customer_name: input.customerName,
     amount_kz: input.amount, reference: input.reference, bank: input.bank, paid_on: input.paidOn,
     order_summary: input.orderSummary, department: input.department,
     dest_iban: input.destIban, dest_name: input.destName,

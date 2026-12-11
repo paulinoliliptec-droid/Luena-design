@@ -1,7 +1,7 @@
 // Escalada para humanos: o agente não sabe resolver → regista a questão → avisa os consultores
 // (Telegram com botão «Eu trato» e WhatsApp por modelo aprovado pela Meta) para ligarem ao cliente.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEPT_LABEL, phoneFromCaller, tgCall } from "./payments.ts";
+import { DEPT_LABEL, isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -94,14 +94,14 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
     const { data: open } = await supa.from("escalations").select("id").eq("el_conversation_id", input.conversationId).neq("status", "resolvida").maybeSingle();
     if (open) return { id: open.id, telegram: 0, whatsapp: 0, duplicate: true };
   }
-  const phone = phoneFromCaller(input.callerId);
+  const phone = await resolveCustomerPhone(input.callerId, input.conversationId);
   let customerId: string | null = null;
   if (phone) {
     const { data: c } = await supa.from("crm_customers").select("id").eq("phone", phone).maybeSingle();
     customerId = c?.id ?? null;
   }
   const { data: row, error } = await supa.from("escalations").insert({
-    el_conversation_id: input.conversationId, customer_ref: phone ?? input.callerId, customer_name: input.customerName,
+    el_conversation_id: input.conversationId, customer_ref: phone ?? (isOwnNumber(input.callerId) ? null : input.callerId), customer_name: input.customerName,
     customer_id: customerId, question: input.question, reason: input.reason, urgency: input.urgency, department: input.department,
   }).select("*").single();
   if (error || !row) throw new Error(`escalations: ${error?.message ?? "sem linha"}`);

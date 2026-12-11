@@ -2,7 +2,7 @@
 // o designer recebe tudo para preparar o ficheiro de impressão no Illustrator. Se a geração falhar, o pedido fica
 // registado e a equipa é avisada para preparar a proposta manualmente (o cliente só ouve que o pedido foi registado).
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { phoneFromCaller, tgCall } from "./payments.ts";
+import { isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
 import { buildPrompt, generateMockup, museConfigured, type Ref } from "./muse.ts";
 import { newOrderCode, provisionalText, validationKeyboard, type Order } from "./orders.ts";
 import { priceLine, unitPrice, type Product } from "./catalog.ts";
@@ -100,12 +100,12 @@ export async function createCreative(supa: SupabaseClient, input: CreativeInput,
     const { data: prods } = await supa.from("catalog_products").select("id, name").eq("active", true).ilike("name", `%${input.product.replace(/[%_]/g, "").slice(0, 40)}%`).limit(1);
     if (prods?.[0]) { productId = prods[0].id; productName = prods[0].name; }
   }
-  const phone = phoneFromCaller(input.callerId);
+  const phone = await resolveCustomerPhone(input.callerId, input.conversationId);
   let customerId: string | null = null;
   if (phone) { const { data: cu } = await supa.from("crm_customers").select("id").eq("phone", phone).maybeSingle(); customerId = cu?.id ?? null; }
 
   const { data: row, error } = await supa.from("creative_requests").insert({
-    el_conversation_id: input.conversationId, customer_ref: phone ?? input.callerId, customer_name: input.customerName,
+    el_conversation_id: input.conversationId, customer_ref: phone ?? (isOwnNumber(input.callerId) ? null : input.callerId), customer_name: input.customerName,
     customer_id: customerId, product_id: productId, product_name: productName, brief: input.brief,
   }).select("*").single();
   if (error || !row) throw new Error(`creative_requests: ${error?.message ?? "sem linha"}`);

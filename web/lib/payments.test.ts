@@ -138,3 +138,15 @@ test("encomenda provisória: botões, resumo e mensagem de pagamento", async () 
   const m = o.awaitingPaymentMessage(order, "https://x.app");
   assert.ok(m.includes("0040 0000 6111 5727 10149") && m.includes("260.000 Kz") && m.includes("https://x.app/encomenda/LD-ABC234"));
 });
+
+test("número do cliente nas conversas iniciadas por um modelo de saída", async () => {
+  const { isOwnNumber, phoneFromConversation } = await import("./payments.ts");
+  const env = { WHATSAPP_PHONE_NUMBER_ID: "1506694612521525" };
+  assert.equal(isOwnNumber("1506694612521525", env), true); // caso real do comprovativo #7 (11/12/2026)
+  assert.equal(isOwnNumber("+244 944 692 292", env), true);
+  assert.equal(isOwnNumber("+351961767411", env), false);
+  assert.equal(isOwnNumber(null, env), false);
+  assert.equal(phoneFromConversation({ metadata: { whatsapp: { whatsapp_user_id: "351961767411" } } }), "+351961767411");
+  assert.equal(phoneFromConversation({ metadata: { whatsapp: { recipient: { phone: "244923000000" } } } }), "+244923000000");
+  assert.equal(phoneFromConversation({}), null);
+});
