@@ -119,6 +119,7 @@ export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & 
   // Cliente: pagamento confirmado + código e link de acompanhamento (modelo luena_encomenda_validada).
   await notifyCustomer(supa, order, "PAGAMENTO", "wa_pagamento", {
     nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code),
+    valor: order.paid_kz != null ? kzFmt(Number(order.paid_kz)) : undefined,
   });
 
   // Entrega ao domicílio: o admin define a taxa conforme o local (no Telegram, respondendo com o valor).

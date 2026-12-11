@@ -2,6 +2,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alertKind, formatAlert, notifyRecipients, shouldNotify } from "./telegram.ts";
+import { isStopRequest, recordOptOut } from "./customer-notify.ts";
 
 const TOLERANCE_SECS = 30 * 60; // igual ao SDK oficial
 
@@ -139,6 +140,11 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
   }
 
   const customerId = await upsertCustomer(supa, c);
+
+  // Pedido para parar os avisos («PARAR», «não quero receber mais»…): deixa de receber modelos de saída.
+  if (c.channel === "whatsapp" && c.customer_phone && c.transcript.some((m: { role: string; message: string }) => m.role === "user" && isStopRequest(m.message))) {
+    await recordOptOut(supa, c.customer_phone, "whatsapp", `conversa ${c.el_conversation_id}`).catch((e) => console.error("opt-out:", e instanceof Error ? e.message : e));
+  }
 
   const { data: existing } = await supa.from("agent_conversations").select("id, status").eq("el_conversation_id", c.el_conversation_id).maybeSingle();
   const row = { ...c, customer_id: customerId };

@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { ingestConversation } from "@/lib/conversations";
 import { refreshRecipientsFromUpdates } from "@/lib/telegram";
 import { flushOutbox } from "@/lib/tg-outbox";
+import { refreshNotifyStates } from "@/lib/customer-notify";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,6 +28,8 @@ async function handle(req: Request) {
   // Novos pedidos de acesso ao bot (ficam pendentes até o admin autorizar).
   await refreshRecipientsFromUpdates(supa).catch(() => 0);
   await flushOutbox(supa).catch((e) => console.error("outbox:", e instanceof Error ? e.message : e));
+  // Estado dos avisos ao cliente (entregue/lido/respondido/falhado).
+  const notifyStates = await refreshNotifyStates(supa, el).catch((e) => { console.error("estados avisos:", e instanceof Error ? e.message : e); return 0; });
   const headers = { "xi-api-key": el };
   const list = await fetch(`https://api.elevenlabs.io/v1/convai/conversations?agent_id=${encodeURIComponent(agent)}&page_size=30`,
     { headers, signal: AbortSignal.timeout(20_000) });
@@ -34,7 +37,7 @@ async function handle(req: Request) {
   const { conversations = [] } = (await list.json()) as { conversations?: { conversation_id: string; status: string }[] };
 
   const done = conversations.filter((c) => c.status === "done").map((c) => c.conversation_id);
-  if (done.length === 0) return Response.json({ imported: 0 });
+  if (done.length === 0) return Response.json({ imported: 0, notifyStates });
   const { data: known } = await supa.from("agent_conversations").select("el_conversation_id").in("el_conversation_id", done);
   const knownSet = new Set((known ?? []).map((k) => k.el_conversation_id));
 
@@ -48,7 +51,7 @@ async function handle(req: Request) {
       console.error("sync: falha", id, e instanceof Error ? e.message : e);
     }
   }
-  return Response.json({ imported });
+  return Response.json({ imported, notifyStates });
 }
 
 export const GET = handle;

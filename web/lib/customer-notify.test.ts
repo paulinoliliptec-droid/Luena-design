@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadySent, buildParams, firstName, gate, notifyLine, notifyMode, paramsFor, stageTooSoon, STAGE_MIN_GAP_MS } from "./customer-notify.ts";
+import { agentContext, alreadySent, buildParams, firstName, gate, isStopRequest, notifyLine, notifyMode, paramsFor, stageTooSoon, STAGE_MIN_GAP_MS, waState } from "./customer-notify.ts";
 
-const facts = { nome: "Garcia", codigo: "LD-ABC234", link: "https://luena.example/encomenda/LD-ABC234", etapa: "Estampagem", progresso: "3 de 5", entrega: "Pode levantar na Luena Design." };
+const facts = { nome: "Garcia", codigo: "LD-ABC234", link: "https://luena.example/encomenda/LD-ABC234", etapa: "Estampagem", progresso: "3 de 5", entrega: "Pode levantar na Luena Design.", valor: "56.000 Kz" };
 
 test("interruptor: desligado por omissão, só test/live ligam", () => {
   assert.equal(notifyMode({}), "off");
@@ -22,7 +22,9 @@ test("modo teste só deixa passar os números da lista", () => {
 
 test("parâmetros posicionais pela ordem por omissão", () => {
   assert.deepEqual(paramsFor("ETAPA", facts, {}), ["Garcia", "LD-ABC234", "Estampagem", "3 de 5", facts.link]);
-  assert.deepEqual(paramsFor("PAGAMENTO", facts, {}), ["Garcia", "LD-ABC234", facts.link]);
+  assert.deepEqual(paramsFor("PAGAMENTO", facts, {}), ["Garcia", "LD-ABC234", "56.000 Kz"]); // luena_encomenda_validada
+  assert.deepEqual(paramsFor("PRONTA", facts, {}), ["Garcia", "LD-ABC234"]); // luena_encomenda_pronta
+  assert.equal(paramsFor("PAGAMENTO", { ...facts, valor: undefined }, {}), null); // sem valor não envia
 });
 
 test("ordem e nomes configuráveis por variável de ambiente", () => {
@@ -59,4 +61,34 @@ test("linha para o Telegram da equipa", () => {
   assert.match(notifyLine({ ok: false, error: "HTTP 400" }), /NÃO avisado \(HTTP 400\)/);
   assert.equal(firstName("  Maria  José "), "Maria");
   assert.equal(firstName(null), "cliente");
+});
+
+test("o agente recebe sempre o contexto completo", () => {
+  for (const m of ["PAGAMENTO", "ETAPA", "PRONTA", "ENTREGUE"] as const) {
+    const c = agentContext(m, facts);
+    for (const k of ["business", "customer_name", "order_code", "stage", "tracking_link", "outbound_reason", "next_step"]) assert.ok(c[k], `${m}: falta ${k}`);
+    assert.equal(c.business, "luena");
+    assert.equal(c.tracking_link, facts.link);
+  }
+  assert.match(agentContext("ETAPA", facts).stage, /Estampagem concluída \(3 de 5\)/);
+});
+
+test("pedido para parar", () => {
+  for (const t of ["PARAR", "Stop", "parar avisos", "Não quero receber mais mensagens", "parem de enviar por favor", "Sair."]) assert.equal(isStopRequest(t), true, t);
+  for (const t of ["Quero parar de usar camisolas brancas e passar a azuis, pode ser?", "Para quando fica pronta?", "Olá", "sim"]) assert.equal(isStopRequest(t), false, t);
+});
+
+test("estado do aviso a partir da conversa", () => {
+  const om = (o: object) => ({ metadata: { whatsapp: { opening_message: o } } });
+  assert.equal(waState(om({ sent_at_unix: 1 })), "enviado");
+  assert.equal(waState(om({ sent_at_unix: 1, delivered_at_unix: 2 })), "entregue");
+  assert.equal(waState(om({ sent_at_unix: 1, delivered_at_unix: 2, read_at_unix: 3 })), "lido");
+  assert.equal(waState(om({ sent_at_unix: 1, delivered_at_unix: 2, read_at_unix: 3, replied_at_unix: 4 })), "respondido");
+  assert.equal(waState({ status: "failed" }), "falhado");
+  assert.equal(waState({}), null);
+});
+
+test("modelo inactivo e opt-out não aparecem como erro na equipa", () => {
+  assert.equal(notifyLine({ ok: false, skipped: "modelo_inactivo" }), "");
+  assert.match(notifyLine({ ok: false, skipped: "opt_out" }), /pediu para não receber/);
 });
