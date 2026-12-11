@@ -3,6 +3,7 @@ import { maybeQueue } from "./tg-outbox.ts";
 // Destinatários e o que cada um recebe ficam na tabela telegram_recipients (geridos pelo admin no portal).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MappedConversation } from "./conversations";
+import { staffChatsFor } from "./customer-notify.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
@@ -63,14 +64,15 @@ async function sendTo(token: string, chat: string | number, text: string): Promi
 }
 
 // Envia o aviso aos destinatários autorizados que querem este tipo de aviso.
-export async function notifyRecipients(supa: SupabaseClient, kind: AlertKind, text: string): Promise<boolean> {
+export async function notifyRecipients(supa: SupabaseClient, kind: AlertKind, text: string, customerRef?: string | null): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return false;
   const { data } = await supa.from("telegram_recipients")
     .select("chat_id, notify_conversations, notify_orders, notify_handoff").eq("status", "approved");
-  const targets = (data ?? []).filter((r) => wantsAlert(r, kind));
+  // Conversas de números de teste: só os chats de teste (TELEGRAM_TEST_CHAT_IDS) recebem o alerta.
+  const targets = staffChatsFor(customerRef, (data ?? []).filter((r) => wantsAlert(r, kind)).map((r) => r.chat_id));
   if (targets.length === 0) return false;
-  const results = await Promise.all(targets.map((r) => sendTo(token, r.chat_id, text)));
+  const results = await Promise.all(targets.map((chat) => sendTo(token, chat, text)));
   return results.some(Boolean);
 }
 

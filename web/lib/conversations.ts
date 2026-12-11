@@ -177,7 +177,7 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
     const { data: n } = await supa.from("agent_conversations").select("notified_at").eq("id", convId).single();
     if (n && !n.notified_at) {
       const portal = `${process.env.PUBLIC_SITE_URL ?? "https://luena-design.vercel.app"}/equipa/painel`;
-      if (await notifyRecipients(supa, alertKind(c), formatAlert(c, portal))) {
+      if (await notifyRecipients(supa, alertKind(c), formatAlert(c, portal), c.customer_phone)) {
         await supa.from("agent_conversations").update({ notified_at: new Date().toISOString() }).eq("id", convId).is("notified_at", null);
       }
     }
