@@ -116,7 +116,8 @@ export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & 
   if (!order) return null;
   if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: `Encomenda ${order.code} criada (pagamento validado).` });
 
-  // Cliente: pagamento confirmado + código e link de acompanhamento (modelo luena_encomenda_validada).
+  // Cliente: pagamento confirmado + código e link (modelo luena_pagamento_confirmado; NÃO usar luena_encomenda_validada,
+  // que pede o pagamento). Sem WHATSAPP_TEMPLATE_PAGAMENTO fica «modelo_inactivo» e a equipa usa o botão «Avisar cliente».
   await notifyCustomer(supa, order, "PAGAMENTO", "wa_pagamento", {
     nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code),
     valor: order.paid_kz != null ? kzFmt(Number(order.paid_kz)) : undefined,
@@ -285,7 +286,7 @@ export function awaitingPaymentMessage(o: Pick<Order, "customer_name" | "code" |
 
 /** Administração valida (→ a aguardar pagamento) ou recusa (→ cancelada) a encomenda provisória. */
 export async function decideProvisional(supa: SupabaseClient, id: number, approve: boolean, actor: string, origin: string, opts: { estimate?: number | null; reason?: string | null } = {}):
-  Promise<{ ok: true; order: Order; waLink: string | null } | { ok: false; reason: string }> {
+  Promise<{ ok: true; order: Order; waLink: string | null; autoSent: boolean } | { ok: false; reason: string }> {
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = approve
     ? { status: "aguarda_pagamento", validated_by: actor.slice(0, 120), validated_at: now, ...(opts.estimate != null ? { estimate_kz: opts.estimate } : {}) }
@@ -299,5 +300,12 @@ export async function decideProvisional(supa: SupabaseClient, id: number, approv
   await supa.from("order_events").insert({ order_id: order.id, status: approve ? "aguarda_pagamento" : "cancelada", actor, note: approve ? null : order.cancel_reason });
   await supa.from("audit_logs").insert({ actor, action: approve ? "order.validated" : "order.rejected", target: order.code, details: { estimate: order.estimate_kz ?? null, reason: order.cancel_reason ?? null } });
   if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: approve ? `Encomenda ${order.code} validada; a aguardar pagamento.` : `Encomenda provisória ${order.code} recusada.` });
-  return { ok: true, order, waLink: approve ? clientWaLink(order.customer_ref, awaitingPaymentMessage(order, origin)) : null };
+  if (!approve) return { ok: true, order, waLink: null, autoSent: false };
+  // Cliente: encomenda validada + valor; o modelo pede-lhe que responda para receber os dados de pagamento.
+  const wa = await notifyCustomer(supa, order, "VALIDADA", "wa_validada", {
+    nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code),
+    valor: order.estimate_kz != null ? kzFmt(Number(order.estimate_kz)) : undefined,
+  });
+  const autoSent = wa.ok;
+  return { ok: true, order, waLink: autoSent ? null : clientWaLink(order.customer_ref, awaitingPaymentMessage(order, origin)), autoSent };
 }

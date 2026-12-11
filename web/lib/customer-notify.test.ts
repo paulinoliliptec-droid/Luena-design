@@ -22,9 +22,10 @@ test("modo teste só deixa passar os números da lista", () => {
 
 test("parâmetros posicionais pela ordem por omissão", () => {
   assert.deepEqual(paramsFor("ETAPA", facts, {}), ["Garcia", "LD-ABC234", "Estampagem", "3 de 5", facts.link]);
-  assert.deepEqual(paramsFor("PAGAMENTO", facts, {}), ["Garcia", "LD-ABC234", "56.000 Kz"]); // luena_encomenda_validada
+  assert.deepEqual(paramsFor("VALIDADA", facts, {}), ["Garcia", "LD-ABC234", "56.000 Kz"]); // luena_encomenda_validada
+  assert.deepEqual(paramsFor("PAGAMENTO", facts, {}), ["Garcia", "56.000 Kz", "LD-ABC234", facts.link]); // luena_pagamento_confirmado
   assert.deepEqual(paramsFor("PRONTA", facts, {}), ["Garcia", "LD-ABC234"]); // luena_encomenda_pronta
-  assert.equal(paramsFor("PAGAMENTO", { ...facts, valor: undefined }, {}), null); // sem valor não envia
+  assert.equal(paramsFor("VALIDADA", { ...facts, valor: undefined }, {}), null); // sem valor não envia
 });
 
 test("ordem e nomes configuráveis por variável de ambiente", () => {
@@ -64,7 +65,7 @@ test("linha para o Telegram da equipa", () => {
 });
 
 test("o agente recebe sempre o contexto completo", () => {
-  for (const m of ["PAGAMENTO", "ETAPA", "PRONTA", "ENTREGUE"] as const) {
+  for (const m of ["VALIDADA", "PAGAMENTO", "ETAPA", "PRONTA", "ENTREGUE"] as const) {
     const c = agentContext(m, facts);
     for (const k of ["business", "customer_name", "order_code", "stage", "tracking_link", "outbound_reason", "next_step"]) assert.ok(c[k], `${m}: falta ${k}`);
     assert.equal(c.business, "luena");
@@ -91,4 +92,10 @@ test("estado do aviso a partir da conversa", () => {
 test("modelo inactivo e opt-out não aparecem como erro na equipa", () => {
   assert.equal(notifyLine({ ok: false, skipped: "modelo_inactivo" }), "");
   assert.match(notifyLine({ ok: false, skipped: "opt_out" }), /pediu para não receber/);
+});
+
+test("o modelo que pede pagamento só serve antes de pagar", () => {
+  assert.match(agentContext("VALIDADA", facts).stage, /aguardar pagamento/);
+  assert.match(agentContext("VALIDADA", facts).next_step, /dados de pagamento/);
+  assert.doesNotMatch(agentContext("PAGAMENTO", facts).next_step, /dados de pagamento/);
 });

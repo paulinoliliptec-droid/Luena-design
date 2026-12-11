@@ -1,5 +1,6 @@
 // Avisos ao cliente no WhatsApp (modelos aprovados, enviados pela ElevenLabs em nome do agente Luena).
-// Momentos: pagamento validado (código da encomenda), cada etapa de produção concluída, encomenda pronta, entregue.
+// Momentos: encomenda provisória validada (a aguardar pagamento), pagamento confirmado (código da encomenda),
+// cada etapa de produção concluída, encomenda pronta, entregue.
 //
 // Interruptor WHATSAPP_CLIENT_NOTIFY:
 //   off  (por omissão) — nada é enviado; fica registado «desligado» na encomenda.
@@ -13,7 +14,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendTemplate, waUserId, type TemplateParam, type WaResult } from "./whatsapp.ts";
 
-export type NotifyMoment = "PAGAMENTO" | "ETAPA" | "PRONTA" | "ENTREGUE";
+export type NotifyMoment = "VALIDADA" | "PAGAMENTO" | "ETAPA" | "PRONTA" | "ENTREGUE";
 export type NotifyFacts = {
   nome: string; codigo: string; link: string;
   valor?: string; etapa?: string; progresso?: string; entrega?: string;
@@ -23,7 +24,8 @@ const FACT_KEYS: FactKey[] = ["nome", "codigo", "link", "valor", "etapa", "progr
 
 /** Variáveis {{1}}, {{2}}… dos modelos activos na Meta (confirmadas pelo Garcia a 11/12/2026). */
 export const DEFAULT_PARAMS: Record<NotifyMoment, string> = {
-  PAGAMENTO: "nome,codigo,valor",                 // luena_encomenda_validada
+  VALIDADA: "nome,codigo,valor",                  // luena_encomenda_validada (pede o pagamento: só antes de pagar!)
+  PAGAMENTO: "nome,valor,codigo,link",            // luena_pagamento_confirmado (a submeter; usar só quando activo)
   ETAPA: "nome,codigo,etapa,progresso,link",      // luena_etapa_concluida (submetido; usar só quando activo)
   PRONTA: "nome,codigo",                          // luena_encomenda_pronta
   ENTREGUE: "nome,codigo",
@@ -31,6 +33,7 @@ export const DEFAULT_PARAMS: Record<NotifyMoment, string> = {
 
 /** O que o agente deve fazer a seguir, por momento (vai em next_step). */
 export const NEXT_STEP: Record<NotifyMoment, string> = {
+  VALIDADA: "A encomenda foi validada e aguarda pagamento: enviar os dados de pagamento (Banco BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149) e pedir o comprovativo nesta conversa.",
   PAGAMENTO: "Confirmar que o pagamento foi validado e a produção começou; dar o link de acompanhamento se o cliente pedir; prazo normal 4 a 6 dias úteis.",
   ETAPA: "Informar em que etapa está a encomenda e que o cliente recebe aviso a cada etapa; dar o link de acompanhamento.",
   PRONTA: "Combinar levantamento ou entrega; um consultor vai ligar ao cliente.",
@@ -87,6 +90,7 @@ export function paramsFor(moment: NotifyMoment, facts: NotifyFacts, env: Env = p
 /** Contexto para o agente: vai sempre, com as mesmas chaves, em todos os envios. */
 export function agentContext(moment: NotifyMoment, facts: NotifyFacts): Record<string, string> {
   const stage = moment === "ETAPA" ? `${facts.etapa ?? "etapa"} concluída (${facts.progresso ?? "—"})`
+    : moment === "VALIDADA" ? "encomenda validada, a aguardar pagamento"
     : moment === "PAGAMENTO" ? "pagamento validado, produção a começar" : moment === "PRONTA" ? "encomenda pronta" : "encomenda entregue";
   return {
     business: "luena",
