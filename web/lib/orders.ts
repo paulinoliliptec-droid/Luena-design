@@ -5,7 +5,7 @@
 import { randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, kzFmt, tgCall, type Proof } from "./payments.ts";
-import { sendTemplate } from "./whatsapp.ts";
+import { alreadySent, firstName, notifyCustomer, notifyLine } from "./customer-notify.ts";
 import { closeOrderMargin } from "./costs.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -116,11 +116,10 @@ export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & 
   if (!order) return null;
   if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: `Encomenda ${order.code} criada (pagamento validado).` });
 
-  // Cliente: pagamento confirmado + link de acompanhamento. {{1}} nome, {{2}} código, {{3}} link
-  const r = await sendTemplate(order.customer_ref, "WHATSAPP_TEMPLATE_PAGAMENTO", [
-    (order.customer_name ?? "cliente").split(" ")[0], order.code, trackingUrl(origin, order.code),
-  ]);
-  await logNotify(supa, order, "pagamento_validado", r);
+  // Cliente: pagamento confirmado + código e link de acompanhamento (modelo luena_encomenda_validada).
+  await notifyCustomer(supa, order, "PAGAMENTO", "wa_pagamento", {
+    nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code),
+  });
 
   // Entrega ao domicílio: o admin define a taxa conforme o local (no Telegram, respondendo com o valor).
   if (order.delivery_method === "domicilio" && order.delivery_fee_kz == null) {
@@ -179,6 +178,17 @@ export async function setOrderStatus(supa: SupabaseClient, id: number, status: "
     })));
     notified = sent.some(Boolean);
     await logNotify(supa, order, "pronta_telegram", { ok: notified });
+    // Cliente: encomenda pronta, com levantamento/entrega (modelo luena_encomenda_pronta). A chamada da equipa mantém-se.
+    const wa = await notifyCustomer(supa, order, "PRONTA", "wa_pronta", {
+      nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code), entrega: readyDetails(order),
+    });
+    const line = notifyLine(wa);
+    if (line) await Promise.all((callers ?? []).map((c) => tgCall("sendMessage", { chat_id: c.chat_id, text: `${order.code}: ${line}`, parse_mode: "HTML" })));
+  }
+  if (status === "entregue") {
+    await notifyCustomer(supa, order, "ENTREGUE", "wa_entregue", {
+      nome: firstName(order.customer_name), codigo: order.code, link: trackingUrl(origin, order.code),
+    });
   }
   return { ok: true, order, notified };
 }
@@ -226,7 +236,7 @@ export async function afterProofValidated(supa: SupabaseClient, proof: Proof, or
   }
 
   // Quem recebeu o comprovativo vê o código da encomenda e, sem modelo WhatsApp, o botão para avisar o cliente.
-  const autoSent = (order.notifications as { kind: string; ok: boolean }[]).some((n) => n.kind === "pagamento_validado" && n.ok);
+  const autoSent = alreadySent(order.notifications, "wa_pagamento");
   const wa = autoSent ? null : clientWaLink(order.customer_ref, paidMessage(order, origin));
   const rows: unknown[][] = [];
   if (wa) rows.push([{ text: "📲 Avisar cliente no WhatsApp", url: wa }]);

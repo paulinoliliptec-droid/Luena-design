@@ -1,0 +1,62 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { alreadySent, buildParams, firstName, gate, notifyLine, notifyMode, paramsFor, stageTooSoon, STAGE_MIN_GAP_MS } from "./customer-notify.ts";
+
+const facts = { nome: "Garcia", codigo: "LD-ABC234", link: "https://luena.example/encomenda/LD-ABC234", etapa: "Estampagem", progresso: "3 de 5", entrega: "Pode levantar na Luena Design." };
+
+test("interruptor: desligado por omissão, só test/live ligam", () => {
+  assert.equal(notifyMode({}), "off");
+  assert.equal(notifyMode({ WHATSAPP_CLIENT_NOTIFY: "LIVE" }), "live");
+  assert.equal(notifyMode({ WHATSAPP_CLIENT_NOTIFY: "test" }), "test");
+  assert.equal(notifyMode({ WHATSAPP_CLIENT_NOTIFY: "sim" }), "off");
+});
+
+test("modo teste só deixa passar os números da lista", () => {
+  const env = { WHATSAPP_CLIENT_NOTIFY: "test", WHATSAPP_TEST_NUMBERS: "+351 961 767 411" };
+  assert.deepEqual(gate("+351961767411", env), { ok: true, user: "351961767411" });
+  assert.deepEqual(gate("+244923000000", env), { ok: false, reason: "bloqueado_teste" });
+  assert.deepEqual(gate("+244923000000", {}), { ok: false, reason: "desligado" });
+  assert.deepEqual(gate(null, { WHATSAPP_CLIENT_NOTIFY: "live" }), { ok: false, reason: "cliente sem número WhatsApp" });
+  assert.deepEqual(gate("+244923000000", { WHATSAPP_CLIENT_NOTIFY: "live" }), { ok: true, user: "244923000000" });
+});
+
+test("parâmetros posicionais pela ordem por omissão", () => {
+  assert.deepEqual(paramsFor("ETAPA", facts, {}), ["Garcia", "LD-ABC234", "Estampagem", "3 de 5", facts.link]);
+  assert.deepEqual(paramsFor("PAGAMENTO", facts, {}), ["Garcia", "LD-ABC234", facts.link]);
+});
+
+test("ordem e nomes configuráveis por variável de ambiente", () => {
+  assert.deepEqual(paramsFor("PAGAMENTO", facts, { WHATSAPP_TEMPLATE_PAGAMENTO_PARAMS: "codigo, nome" }), ["LD-ABC234", "Garcia"]);
+  assert.deepEqual(buildParams("customer_name=nome,order_code=codigo", facts), [{ name: "customer_name", text: "Garcia" }, { name: "order_code", text: "LD-ABC234" }]);
+});
+
+test("especificação inválida ou valor em falta → não envia", () => {
+  assert.equal(buildParams("nome,inventado", facts), null);
+  assert.equal(buildParams("a=nome,codigo", facts), null); // mistura nomeados e posicionais
+  assert.equal(buildParams("", facts), null);
+  assert.equal(buildParams("nome,etapa", { ...facts, etapa: undefined }), null);
+});
+
+test("não repete um aviso já enviado com sucesso", () => {
+  const list = [{ kind: "wa_etapa:7", at: "2026-12-11T10:00:00Z", ok: false }, { kind: "wa_pagamento", at: "2026-12-11T09:00:00Z", ok: true }];
+  assert.equal(alreadySent(list, "wa_pagamento"), true);
+  assert.equal(alreadySent(list, "wa_etapa:7"), false); // falhou: pode tentar quando a etapa for de novo accionada
+  assert.equal(alreadySent(null, "wa_pronta"), false);
+});
+
+test("etapas seguidas em menos de 2 minutos são agrupadas", () => {
+  const now = Date.parse("2026-12-11T10:05:00Z");
+  const recent = [{ kind: "wa_etapa:1", at: new Date(now - STAGE_MIN_GAP_MS + 1000).toISOString(), ok: true }];
+  const old = [{ kind: "wa_etapa:1", at: new Date(now - STAGE_MIN_GAP_MS - 1000).toISOString(), ok: true }];
+  assert.equal(stageTooSoon(recent, now), true);
+  assert.equal(stageTooSoon(old, now), false);
+  assert.equal(stageTooSoon([{ kind: "wa_pagamento", at: new Date(now).toISOString(), ok: true }], now), false);
+});
+
+test("linha para o Telegram da equipa", () => {
+  assert.match(notifyLine({ ok: true }), /avisado/);
+  assert.equal(notifyLine({ ok: false, skipped: "desligado", error: "desligado" }), "");
+  assert.match(notifyLine({ ok: false, error: "HTTP 400" }), /NÃO avisado \(HTTP 400\)/);
+  assert.equal(firstName("  Maria  José "), "Maria");
+  assert.equal(firstName(null), "cliente");
+});

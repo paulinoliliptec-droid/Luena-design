@@ -10,11 +10,17 @@ export function waUserId(ref: string | null | undefined): string | null {
 
 const clean = (v: string) => (v.replace(/[\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim().slice(0, 900) || "—");
 
-/** Envia um modelo aprovado com parâmetros posicionais ({{1}}, {{2}}…). templateEnv = nome da variável com o nome do modelo. */
-export async function sendTemplate(to: string | null | undefined, templateEnv: string, params: string[]): Promise<WaResult> {
+/** Parâmetro de modelo: texto posicional ({{1}}…) ou nomeado ({{nome}}). */
+export type TemplateParam = string | { name: string; text: string };
+
+/**
+ * Envia um modelo aprovado. templateEnv = nome da variável com o nome do modelo; o idioma vem de `${templateEnv}_LANG`,
+ * senão de WHATSAPP_TEMPLATE_LANG. `context` vai para as dynamic_variables do agente (o texto do modelo não lhe chega).
+ */
+export async function sendTemplate(to: string | null | undefined, templateEnv: string, params: TemplateParam[], context?: Record<string, string>): Promise<WaResult> {
   const key = process.env.ELEVENLABS_API_KEY, agent = process.env.ELEVENLABS_AGENT_ID;
   const template = process.env[templateEnv], phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const lang = process.env.WHATSAPP_TEMPLATE_LANG || process.env.WHATSAPP_ESCALATION_TEMPLATE_LANG || "pt_PT";
+  const lang = process.env[`${templateEnv}_LANG`] || process.env.WHATSAPP_TEMPLATE_LANG || process.env.WHATSAPP_ESCALATION_TEMPLATE_LANG || "pt_PT";
   const user = waUserId(to);
   if (!user) return { ok: false, error: "cliente sem número WhatsApp" };
   if (!key || !agent || !template || !phoneId) return { ok: false, error: `modelo ${templateEnv} não configurado` };
@@ -27,8 +33,12 @@ export async function sendTemplate(to: string | null | undefined, templateEnv: s
         whatsapp_user_id: user,
         template_name: template,
         template_language_code: lang,
-        template_params: [{ type: "body", parameters: params.map((p) => ({ type: "text", text: clean(p) })) }],
+        template_params: [{
+          type: "body",
+          parameters: params.map((p) => typeof p === "string" ? { type: "text", text: clean(p) } : { type: "text", parameter_name: p.name, text: clean(p.text) }),
+        }],
         agent_id: agent,
+        ...(context ? { conversation_initiation_client_data: { dynamic_variables: context } } : {}),
       }),
       signal: AbortSignal.timeout(15_000),
     });

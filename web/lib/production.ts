@@ -3,7 +3,8 @@
 // Quando a última etapa termina, a encomenda passa a «pronta» (fluxo já existente: a equipa liga ao cliente).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, tgCall } from "./payments.ts";
-import { setOrderStatus, type Order } from "./orders.ts";
+import { setOrderStatus, trackingUrl, type Order } from "./orders.ts";
+import { firstName, notifyCustomer, notifyLine } from "./customer-notify.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const DEPARTMENTS = Object.keys(DEPT_LABEL);
@@ -223,8 +224,20 @@ export async function actOnTask(supa: SupabaseClient, taskId: number, action: "s
     return { ok: true, task: done, next: null, orderReady: false, code: order.code };
   }
 
-  await refreshButtons(done, { inline_keyboard: [] }, `✅ <b>${esc(done.label)}</b> concluída por ${esc(who)}.`);
   const next = tasks.filter((x) => x.seq > done.seq && x.status !== "concluida").sort((a, b) => a.seq - b.seq)[0] ?? null;
+  // Cliente: aviso por cada etapa concluída (a última dá lugar ao aviso «pronta», enviado por setOrderStatus).
+  let clientLine = "";
+  if (next) {
+    const { data: full } = await supa.from("orders").select("id, code, customer_ref, customer_name, notifications").eq("id", order.id).maybeSingle();
+    if (full) {
+      const wa = await notifyCustomer(supa, full, "ETAPA", `wa_etapa:${done.id}`, {
+        nome: firstName(full.customer_name), codigo: full.code, link: trackingUrl(origin, full.code),
+        etapa: done.label, progresso: `${done.seq} de ${tasks.length}`,
+      }, { throttleStage: true });
+      clientLine = notifyLine(wa);
+    }
+  }
+  await refreshButtons(done, { inline_keyboard: [] }, `✅ <b>${esc(done.label)}</b> concluída por ${esc(who)}.${clientLine ? `\n${clientLine}` : ""}`);
   if (next) {
     await notifyTask(supa, order.id, next, done.label);
     return { ok: true, task: done, next, orderReady: false, code: order.code };
