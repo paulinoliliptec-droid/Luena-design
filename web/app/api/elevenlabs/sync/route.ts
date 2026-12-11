@@ -34,9 +34,11 @@ async function handle(req: Request) {
   const list = await fetch(`https://api.elevenlabs.io/v1/convai/conversations?agent_id=${encodeURIComponent(agent)}&page_size=30`,
     { headers, signal: AbortSignal.timeout(20_000) });
   if (!list.ok) return Response.json({ error: `lista: HTTP ${list.status}` }, { status: 502 });
-  const { conversations = [] } = (await list.json()) as { conversations?: { conversation_id: string; status: string }[] };
+  const { conversations = [] } = (await list.json()) as { conversations?: { conversation_id: string; status: string; start_time_unix_secs?: number }[] };
 
-  const done = conversations.filter((c) => c.status === "done").map((c) => c.conversation_id);
+  // Conversas anteriores a SYNC_IGNORE_BEFORE_UNIX (ex.: testes apagados) não voltam a ser importadas.
+  const cutoff = Number(process.env.SYNC_IGNORE_BEFORE_UNIX ?? 0) || 0;
+  const done = conversations.filter((c) => c.status === "done" && (c.start_time_unix_secs ?? Infinity) >= cutoff).map((c) => c.conversation_id);
   if (done.length === 0) return Response.json({ imported: 0, notifyStates });
   const { data: known } = await supa.from("agent_conversations").select("el_conversation_id").in("el_conversation_id", done);
   const knownSet = new Set((known ?? []).map((k) => k.el_conversation_id));
