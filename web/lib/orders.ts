@@ -5,7 +5,7 @@
 import { randomInt } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, kzFmt, tgCall, type Proof } from "./payments.ts";
-import { alreadySent, firstName, notifyCustomer, notifyLine } from "./customer-notify.ts";
+import { alreadySent, firstName, notifyCustomer, notifyLine, staffChatsFor } from "./customer-notify.ts";
 import { closeOrderMargin } from "./costs.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -75,9 +75,9 @@ async function logNotify(supa: SupabaseClient, o: Order, kind: string, r: { ok: 
   o.notifications = list;
 }
 
-async function adminRecipients(supa: SupabaseClient): Promise<number[]> {
+async function adminRecipients(supa: SupabaseClient, customerRef: string | null): Promise<number[]> {
   const { data } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
-  return (data ?? []).map((r) => r.chat_id);
+  return staffChatsFor(customerRef, (data ?? []).map((r) => r.chat_id));
 }
 
 /** Cria a encomenda a partir do comprovativo validado e avisa o cliente (modelo «pagamento validado»). */
@@ -132,7 +132,7 @@ export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & 
       order.summary ? `Pedido: ${esc(order.summary.slice(0, 300))}` : null,
       `\n<b>Responda a esta mensagem só com o valor</b> (ex.: 5000). Também pode definir no portal, separador Encomendas.`,
     ].filter(Boolean).join("\n");
-    for (const chat of await adminRecipients(supa)) await tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", reply_markup: { force_reply: true, selective: false } });
+    for (const chat of await adminRecipients(supa, order.customer_ref)) await tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", reply_markup: { force_reply: true, selective: false } });
   }
   return order;
 }
@@ -173,7 +173,8 @@ export async function setOrderStatus(supa: SupabaseClient, id: number, status: "
         : `🏬 Levantamento na loja: combine a hora com o cliente.`,
       order.summary ? `Pedido: ${esc(order.summary.slice(0, 300))}` : null,
     ].filter(Boolean).join("\n");
-    const { data: callers } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").or("notify_payments.eq.true,notify_handoff.eq.true");
+    const { data: allCallers } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").or("notify_payments.eq.true,notify_handoff.eq.true");
+    const callers = staffChatsFor(order.customer_ref, (allCallers ?? []).map((c) => c.chat_id)).map((chat_id) => ({ chat_id }));
     const sent = await Promise.all((callers ?? []).map((c) => tgCall("sendMessage", {
       chat_id: c.chat_id, text, parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "✅ Entregue / levantada", callback_data: `ord:done:${order.id}` }]] },
@@ -231,7 +232,7 @@ export async function afterProofValidated(supa: SupabaseClient, proof: Proof, or
     const { count } = await supa.from("production_tasks").select("id", { count: "exact", head: true }).eq("order_id", order.id);
     if (!count) {
       const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
-      const targets = (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department);
+      const targets = staffChatsFor(order.customer_ref, (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
       const text = productionOrderText(order);
       sent = await Promise.all(targets.map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", reply_markup: productionKeyboard(order) })));
     }

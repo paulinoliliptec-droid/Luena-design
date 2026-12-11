@@ -2,6 +2,7 @@
 // (Telegram com botão «Eu trato» e WhatsApp por modelo aprovado pela Meta) para ligarem ao cliente.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
+import { staffChatsFor } from "./customer-notify.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -109,7 +110,8 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} para consultor: ${input.question.slice(0, 300)}` });
 
   // Telegram: quem recebe avisos de "Consultor" (notify_handoff).
-  const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
+  const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
+  const recips = staffChatsFor(e.customer_ref, (allRecips ?? []).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
   const text = escalationText(e);
   const tg: { chat_id: number; message_id: number }[] = [];
   for (const r of recips ?? []) {

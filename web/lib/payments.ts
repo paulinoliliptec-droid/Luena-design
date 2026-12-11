@@ -2,6 +2,7 @@
 // a administração valida no Telegram (botões) ou no portal → a produção é avisada.
 import { createHmac } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { staffChatsFor } from "./customer-notify.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const kzFmt = (n: number | null | undefined) =>
@@ -231,7 +232,8 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
   }
 
   // Avisa quem valida pagamentos, com o ficheiro e os botões.
-  const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+  const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+  const recips = staffChatsFor(proof.customer_ref, (allRecips ?? []).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
   const caption = proofCaption(proof, portalUrl);
   const last = stored[stored.length - 1];
   const msgs: { chat_id: number; message_id: number }[] = [];

@@ -4,7 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, tgCall } from "./payments.ts";
 import { setOrderStatus, trackingUrl, type Order } from "./orders.ts";
-import { firstName, notifyCustomer, notifyLine } from "./customer-notify.ts";
+import { firstName, notifyCustomer, notifyLine, staffChatsFor } from "./customer-notify.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const DEPARTMENTS = Object.keys(DEPT_LABEL);
@@ -166,12 +166,12 @@ const doneKb = (t: Task) => ({ inline_keyboard: [[{ text: `✅ Concluir ${t.labe
 /** Avisa no Telegram a secção da etapa (produção da secção ou de todas). Guarda as mensagens para actualizar os botões. */
 export async function notifyTask(supa: SupabaseClient, orderId: number, task: Task, prevLabel?: string): Promise<number> {
   const [{ data: order }, { count }, { data: rec }] = await Promise.all([
-    supa.from("orders").select("code, customer_name, summary, delivery_method, due_date").eq("id", orderId).maybeSingle(),
+    supa.from("orders").select("code, customer_name, customer_ref, summary, delivery_method, due_date").eq("id", orderId).maybeSingle(),
     supa.from("production_tasks").select("id", { count: "exact", head: true }).eq("order_id", orderId),
     supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true),
   ]);
   if (!order) return 0;
-  const targets = (rec ?? []).filter((r) => !task.department || !r.department || r.department === task.department);
+  const targets = staffChatsFor((order as any).customer_ref, (rec ?? []).filter((r) => !task.department || !r.department || r.department === task.department).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
   const text = taskText(order as any, task, count ?? task.seq, prevLabel);
   const sent = await Promise.all(targets.map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", reply_markup: startKb(task) })));
   const msgs = sent.filter(Boolean).map((m: any) => ({ chat_id: m.chat.id, message_id: m.message_id }));
@@ -228,7 +228,7 @@ export async function actOnTask(supa: SupabaseClient, taskId: number, action: "s
   // Cliente: aviso por cada etapa concluída (a última dá lugar ao aviso «pronta», enviado por setOrderStatus).
   let clientLine = "";
   if (next) {
-    const { data: full } = await supa.from("orders").select("id, code, customer_ref, customer_name, notifications").eq("id", order.id).maybeSingle();
+    const { data: full } = await supa.from("orders").select("id, code, customer_id, customer_ref, customer_name, notifications").eq("id", order.id).maybeSingle();
     if (full) {
       const wa = await notifyCustomer(supa, full, "ETAPA", `wa_etapa:${done.id}`, {
         nome: firstName(full.customer_name), codigo: full.code, link: trackingUrl(origin, full.code),
@@ -293,14 +293,15 @@ export async function updateTask(supa: SupabaseClient, taskId: number, patch: Ta
   const { reason, ...fields } = patch;
   const { data: upd, error } = await supa.from("production_tasks").update(fields).eq("id", taskId).select("*").maybeSingle();
   if (error || !upd) return { ok: false, reason: "Não foi possível guardar." };
-  const { data: order } = await supa.from("orders").select("code").eq("id", t.order_id).maybeSingle();
+  const { data: order } = await supa.from("orders").select("code, customer_ref").eq("id", t.order_id).maybeSingle();
   const changes: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) if ((t as Record<string, unknown>)[k] !== v) changes[k] = { de: (t as Record<string, unknown>)[k], para: v };
   await logTask(supa, taskId, fields.blocked === true && !t.blocked ? "block" : fields.blocked === false && t.blocked ? "unblock" : "update", { ...changes, motivo: reason ?? null }, actor, order?.code);
 
   // Bloqueio: avisa a administração no Telegram (só aviso, sem acções).
   if (fields.blocked === true && !t.blocked) {
-    const { data: admins } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+    const { data: allAdmins } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
+    const admins = staffChatsFor(order?.customer_ref, (allAdmins ?? []).map((a) => a.chat_id)).map((chat_id) => ({ chat_id }));
     const text = `⛔ <b>${esc(order?.code ?? "Encomenda")} — etapa «${esc(t.label)}» bloqueada</b>\nPor: ${esc(actor)}\nMotivo: ${esc(fields.block_reason ?? "—")}`;
     await Promise.all((admins ?? []).map((a) => tgCall("sendMessage", { chat_id: a.chat_id, text, parse_mode: "HTML" })));
   }

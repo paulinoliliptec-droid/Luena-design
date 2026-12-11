@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentContext, alreadySent, buildParams, firstName, gate, isStopRequest, notifyLine, notifyMode, paramsFor, stageTooSoon, STAGE_MIN_GAP_MS, waState } from "./customer-notify.ts";
+import { agentContext, isGenericName, isTestCustomer, staffChatsFor, alreadySent, buildParams, firstName, gate, isStopRequest, notifyLine, notifyMode, paramsFor, stageTooSoon, STAGE_MIN_GAP_MS, waState } from "./customer-notify.ts";
 
 const facts = { nome: "Garcia", codigo: "LD-ABC234", link: "https://luena.example/encomenda/LD-ABC234", etapa: "Estampagem", progresso: "3 de 5", entrega: "Pode levantar na Luena Design.", valor: "56.000 Kz" };
 
@@ -98,4 +98,17 @@ test("o modelo que pede pagamento só serve antes de pagar", () => {
   assert.match(agentContext("VALIDADA", facts).stage, /aguardar pagamento/);
   assert.match(agentContext("VALIDADA", facts).next_step, /dados de pagamento/);
   assert.doesNotMatch(agentContext("PAGAMENTO", facts).next_step, /dados de pagamento/);
+});
+
+test("nome genérico não serve para tratar o cliente", () => {
+  for (const n of ["Cliente", "Cliente Teste Lda", "", null, "Sr.", "teste"]) assert.equal(isGenericName(n), true, String(n));
+  for (const n of ["Garcia", "Maria José", "Tota Lda"]) assert.equal(isGenericName(n), false, n);
+});
+
+test("avisos do Telegram de clientes de teste só vão para os chats de teste", () => {
+  const env = { WHATSAPP_TEST_NUMBERS: "351961767411", TELEGRAM_TEST_CHAT_IDS: "7295001539" };
+  assert.equal(isTestCustomer("+351961767411", env), true);
+  assert.deepEqual(staffChatsFor("+351961767411", [1196366816, 7390413873], env), [7295001539]);
+  assert.deepEqual(staffChatsFor("+244923000000", [1196366816, 7390413873], env), [1196366816, 7390413873]);
+  assert.deepEqual(staffChatsFor("+351961767411", [1196366816], { WHATSAPP_TEST_NUMBERS: "351961767411" }), [1196366816]); // sem chats de teste definidos, mantém
 });

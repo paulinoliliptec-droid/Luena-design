@@ -36,7 +36,7 @@ export const NEXT_STEP: Record<NotifyMoment, string> = {
   VALIDADA: "A encomenda foi validada e aguarda pagamento: enviar os dados de pagamento (Banco BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149) e pedir o comprovativo nesta conversa.",
   PAGAMENTO: "Confirmar que o pagamento foi validado e a produção começou; dar o link de acompanhamento se o cliente pedir; prazo normal 4 a 6 dias úteis.",
   ETAPA: "Informar em que etapa está a encomenda e que o cliente recebe aviso a cada etapa; dar o link de acompanhamento.",
-  PRONTA: "Combinar levantamento ou entrega; um consultor vai ligar ao cliente.",
+  PRONTA: "A encomenda está pronta. O cliente pode escolher «Levantar na loja» (Luanda, Bairro Mártires de Kifangondo, Rua Nº 1, rua da Clínica do Exército), «Pedir entrega» (pedir morada completa; a taxa é definida pela administração) ou «Falar com consultor» (escalar). Um consultor também vai ligar.",
   ENTREGUE: "Agradecer, confirmar que correu bem e perguntar se precisa de mais alguma coisa.",
 };
 
@@ -53,6 +53,22 @@ export function notifyMode(env: Env = process.env): NotifyMode {
 
 export function testNumbers(env: Env = process.env): Set<string> {
   return new Set((env.WHATSAPP_TEST_NUMBERS ?? "").split(/[,;]+/).map((s) => s.replace(/\D/g, "")).filter((s) => s.length >= 9));
+}
+
+/** O cliente é um número de teste (WHATSAPP_TEST_NUMBERS)? */
+export function isTestCustomer(ref: string | null | undefined, env: Env = process.env): boolean {
+  const d = (ref ?? "").replace(/\D/g, "");
+  return d.length >= 9 && testNumbers(env).has(d);
+}
+
+/**
+ * Destinatários do Telegram para avisos sobre um cliente. Se for um número de teste e TELEGRAM_TEST_CHAT_IDS
+ * estiver definido, os avisos vão SÓ para esses chats (a equipa real não recebe ruído dos testes).
+ */
+export function staffChatsFor(ref: string | null | undefined, chats: number[], env: Env = process.env): number[] {
+  if (!isTestCustomer(ref, env)) return chats;
+  const test = (env.TELEGRAM_TEST_CHAT_IDS ?? "").split(/[,;\s]+/).map(Number).filter((n) => Number.isFinite(n) && n !== 0);
+  return test.length ? test : chats;
 }
 
 /** Decide se pode enviar para este destinatário. Devolve o motivo quando não pode. */
@@ -142,7 +158,25 @@ export function stageTooSoon(list: unknown[] | null | undefined, now = Date.now(
 
 export const firstName = (n: string | null | undefined) => (n ?? "").trim().split(/\s+/)[0] || "cliente";
 
-type OrderLike = { id: number; code: string; customer_ref: string | null; notifications?: unknown[] | null };
+/** Nome que não serve para tratar o cliente: vazio, «Cliente», «Teste», «Sr.»… */
+export function isGenericName(n: string | null | undefined): boolean {
+  const t = (n ?? "").trim();
+  if (!t) return true;
+  const first = t.split(/\s+/)[0].replace(/[.,]/g, "").toLowerCase();
+  return ["cliente", "client", "customer", "teste", "test", "sr", "sra", "senhor", "senhora", "anonimo", "anónimo", "desconhecido"].includes(first)
+    || /\bteste\b/i.test(t);
+}
+
+type OrderLike = { id: number; code: string; customer_ref: string | null; customer_id?: string | null; notifications?: unknown[] | null };
+
+/** Se o nome da encomenda for genérico, usa o nome do cliente no CRM (por id ou telefone); senão «cliente». */
+async function realFirstName(supa: SupabaseClient, order: OrderLike, given: string): Promise<string> {
+  if (!isGenericName(given)) return given;
+  const q = supa.from("crm_customers").select("name");
+  const { data } = order.customer_id ? await q.eq("id", order.customer_id).maybeSingle()
+    : order.customer_ref ? await q.eq("phone", order.customer_ref).maybeSingle() : { data: null };
+  return data?.name && !isGenericName(data.name) ? firstName(data.name) : "cliente";
+}
 
 /**
  * Envia (ou não) um aviso ao cliente e regista o resultado em orders.notifications com a chave `kind`.
@@ -157,6 +191,7 @@ export async function notifyCustomer(
     const list = ((fresh?.notifications ?? order.notifications ?? []) as unknown[]);
     if (alreadySent(list, kind)) return { ok: true, skipped: "já enviado" };
 
+    facts = { ...facts, nome: await realFirstName(supa, order, facts.nome) };
     let r: WaResult & { skipped?: string };
     const template = process.env[`WHATSAPP_TEMPLATE_${moment}`] || null;
     const g = gate(order.customer_ref);
