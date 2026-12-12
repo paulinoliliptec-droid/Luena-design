@@ -1,12 +1,12 @@
 # Luena Design — web
 
-Next.js (App Router) na Vercel + Supabase `luena-design` (ref `isonjgosxlznukinupzq`).
+Next.js (App Router) na Vercel + Supabase.
 
 ## Canal email do agente comercial
 
 `GET|POST /api/email/poll` (cabeçalho `Authorization: Bearer $CRON_SECRET`):
 
-1. Para cada caixa (`comercial@` e `geral@luenadesign.com`) lê por IMAP os emails novos da INBOX, em modo só leitura (não marca como lidos).
+1. Para cada caixa de correio configurada (comercial e geral) lê por IMAP os emails novos da INBOX, em modo só leitura (não marca como lidos).
 2. Na primeira execução só regista o ponto de partida: **não responde ao histórico antigo**.
 3. Ignora: emails do próprio domínio, remetentes automáticos (no-reply, newsletters), respostas automáticas, listas, devoluções, corpo vazio e, em teste, remetentes fora de `EMAIL_TEST_ALLOWLIST`.
 4. Envia o email (com o histórico do fio) ao agente ElevenLabs por WebSocket, em modo só texto. A conversa aparece no histórico do agente, com análise e recolha de dados.
