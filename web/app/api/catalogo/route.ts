@@ -1,6 +1,7 @@
 import { staffFromRequest } from "@/lib/staff-auth";
 import { priceLine, type Product } from "@/lib/catalog";
 import { tgCall } from "@/lib/payments";
+import { plainText, routeStaff } from "@/lib/ops-channel";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,11 @@ export async function POST(req: Request) {
       ? `🏷️ <b>Catálogo actualizado</b> por ${esc(actor)}\n<b>${esc(after.name)}</b>${after.active ? "" : " (desactivado)"}\nAntes: ${esc(priceLine(before))}\nAgora: ${esc(priceLine(after))}\nO agente já usa o novo preço.`
       : `🏷️ <b>Novo produto no catálogo</b> por ${esc(actor)}\n<b>${esc(after.name)}</b>: ${esc(priceLine(after))}\nO agente já o conhece.`;
     const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
-    await Promise.all((recips ?? []).map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML" })));
+    const chats = await routeStaff(supa, (recips ?? []).map((r) => r.chat_id), {
+      kind: "alerta", flags: ["notify_payments"], key: `catalogo:${after.id}:${Date.now()}`, target: { id: after.id }, summary: plainText(text),
+      params: () => ["catálogo", before ? `${after.name}: ${priceLine(after)} (antes: ${priceLine(before)})` : `novo produto ${after.name}: ${priceLine(after)}`],
+    });
+    await Promise.all(chats.map((chat_id) => tgCall("sendMessage", { chat_id, text, parse_mode: "HTML" })));
   }
   await supa.from("audit_logs").insert({ actor, action: before ? "catalog.update" : "catalog.create", target: after.name, details: { id: after.id } });
   return Response.json({ ok: true, product: after });

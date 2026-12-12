@@ -2,6 +2,7 @@
 // Saem directamente (não passam pela fila do fora de horário) para quem tem «Relatórios» no Telegram.
 import { marginView, type MarginRow } from "./cost-calc.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { opsEnabled, plainText, routeStaff } from "./ops-channel.ts";
 
 export type Period = "dia" | "semana" | "mes";
 const DAY = 86_400_000;
@@ -125,13 +126,31 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
   return lines.filter((x) => x !== null).join("\n");
 }
 
+/** Números principais para o modelo WhatsApp luena_ops_relatorio. */
+export async function reportFigures(supa: SupabaseClient, p: Period, now = new Date()): Promise<{ label: string; paid: number; inProduction: number; received: number }> {
+  const { from, to, label } = periodRange(p, now);
+  const fromDay = new Date(from.getTime() + LUANDA).toISOString().slice(0, 10), toDay = new Date(to.getTime() + LUANDA - 1).toISOString().slice(0, 10);
+  const [paid, prod, fin] = await Promise.all([
+    supa.from("orders").select("id", { count: "exact", head: true }).gte("paid_at", from.toISOString()).lt("paid_at", to.toISOString()),
+    supa.from("orders").select("id", { count: "exact", head: true }).in("status", ["pagamento_validado", "em_producao"]),
+    supa.from("finance_entries").select("amount_kz").eq("direction", "entrada").eq("status", "confirmado").gte("occurred_on", fromDay).lte("occurred_on", toDay),
+  ]);
+  return { label, paid: paid.count ?? 0, inProduction: prod.count ?? 0, received: sum(fin.data, "amount_kz") };
+}
+
 export async function sendReport(supa: SupabaseClient, p: Period): Promise<{ sent: number; text: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const text = await buildReport(supa, p);
   if (!token) return { sent: 0, text };
   const { data } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_reports", true);
+  // Quem tem o WhatsApp como canal recebe o modelo luena_ops_relatorio (números principais + link para o relatório completo).
+  const fig = opsEnabled() ? await reportFigures(supa, p).catch(() => null) : null;
+  const chats = fig ? await routeStaff(supa, (data ?? []).map((r) => r.chat_id), {
+    kind: "relatorio", flags: ["notify_reports"], key: `relatorio:${p}:${fig.label}`, summary: plainText(text),
+    params: () => [p === "dia" ? "diário" : p === "semana" ? "semanal" : "mensal", fig.label, String(fig.paid), String(fig.inProduction), kz(fig.received)],
+  }) : (data ?? []).map((r) => r.chat_id);
   let sent = 0;
-  for (const r of data ?? []) {
+  for (const r of chats.map((chat_id) => ({ chat_id }))) {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ chat_id: r.chat_id, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: "Abrir o portal", url: "https://luena-design.vercel.app/equipa/painel" }]] } }),

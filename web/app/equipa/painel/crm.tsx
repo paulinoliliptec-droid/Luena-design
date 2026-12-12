@@ -360,6 +360,7 @@ type Recipient = {
   chat_id: number; name: string | null; username: string | null; status: "pending" | "approved" | "blocked";
   notify_conversations: boolean; notify_orders: boolean; notify_handoff: boolean; notify_payments: boolean; notify_production: boolean; notify_stock: boolean; notify_reports: boolean;
   department: string | null; last_seen_at: string | null;
+  whatsapp_number: string | null; preferred_channel: "auto" | "telegram" | "whatsapp";
 };
 const TG_FLAGS = ["notify_conversations", "notify_orders", "notify_handoff", "notify_payments", "notify_production", "notify_stock", "notify_reports"] as const;
 const TG_DEPTS: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
@@ -409,6 +410,22 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
     setBusy(false);
     setMsg(r?.ok ? "Botões do Telegram ligados: validar/rejeitar comprovativos e pedidos /start chegam em tempo real." : "Não foi possível ligar o webhook do Telegram.");
   }
+  async function opsCall(body: Record<string, unknown>) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch("/api/ops/recipients", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) setMsg(j.error ?? "Não foi possível guardar.");
+    return r.ok;
+  }
+  async function setWa(r: Recipient, value: string) {
+    if ((r.whatsapp_number ?? "") === value.trim()) return;
+    if (await opsCall({ action: "set_telegram_person", chat_id: r.chat_id, whatsapp_number: value.trim() || null })) setMsg(null);
+    load();
+  }
+  async function setPref(r: Recipient, value: string) {
+    await opsCall({ action: "set_telegram_person", chat_id: r.chat_id, preferred_channel: value });
+    load();
+  }
   async function toggle(r: Recipient, field: (typeof TG_FLAGS)[number]) {
     await sb.from("telegram_recipients").update({ [field]: !r[field] }).eq("chat_id", r.chat_id);
     load();
@@ -426,7 +443,7 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
       {msg && <p className="staff-note">{msg}</p>}
       {rows === null ? <p className="staff-intro">A carregar…</p> : (
         <table className="tg-table">
-          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th title="Recebe comprovativos e pode validar/rejeitar">Pagamentos</th><th title="Recebe as etapas de produção da sua secção (Iniciar/Concluir)">Produção</th><th title="Recebe avisos de stock abaixo do mínimo">Stock</th><th title="Recebe o relatório do dia (17h), da semana (sábado) e do mês (dia 1)">Relatórios</th><th>Secção</th><th></th></tr></thead>
+          <thead><tr><th>Pessoa</th><th>Estado</th><th>Conversas</th><th>Pedidos</th><th>Consultor</th><th title="Recebe comprovativos e pode validar/rejeitar">Pagamentos</th><th title="Recebe as etapas de produção da sua secção (Iniciar/Concluir)">Produção</th><th title="Recebe avisos de stock abaixo do mínimo">Stock</th><th title="Recebe o relatório do dia (17h), da semana (sábado) e do mês (dia 1)">Relatórios</th><th>Secção</th><th title="Número WhatsApp no formato +244…">WhatsApp</th><th title="Por onde recebe os avisos">Canal</th><th></th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.chat_id} className={`tg-${r.status}`}>
@@ -438,6 +455,10 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
                 <td><select value={r.department ?? ""} disabled={r.status !== "approved"} onChange={(e) => setDept(r, e.target.value)} aria-label="Secção">
                   <option value="">Todas</option>{Object.entries(TG_DEPTS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select></td>
+                <td><input defaultValue={r.whatsapp_number ?? ""} placeholder="+244…" disabled={r.status !== "approved"} onBlur={(e) => setWa(r, e.target.value)} aria-label="Número WhatsApp" style={{ width: 130 }} /></td>
+                <td><select value={r.preferred_channel ?? "auto"} disabled={r.status !== "approved"} onChange={(e) => setPref(r, e.target.value)} aria-label="Canal">
+                  <option value="auto">Automático</option><option value="telegram">Telegram</option><option value="whatsapp" disabled={!r.whatsapp_number}>WhatsApp</option>
+                </select></td>
                 <td className="tg-actions">
                   {r.status !== "approved" && <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => setStatus(r, "approve")}>Autorizar</button>}
                   {r.status !== "blocked" && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setStatus(r, "block")}>{r.status === "pending" ? "Recusar" : "Desligar"}</button>}
@@ -446,6 +467,91 @@ export function TelegramRecipients({ sb }: { sb: SupabaseClient }) {
             ))}
           </tbody>
         </table>
+      )}
+      <WhatsAppOps sb={sb} />
+    </div>
+  );
+}
+
+// ---------------- WhatsApp das operações (2.º canal) ----------------
+type WaPerson = { id: number; name: string; whatsapp_number: string; status: "approved" | "blocked"; department: string | null } & Record<(typeof WA_FLAGS)[number], boolean>;
+const WA_FLAGS = ["notify_orders", "notify_handoff", "notify_payments", "notify_production", "notify_stock", "notify_reports"] as const;
+const WA_FLAG_LABEL: Record<(typeof WA_FLAGS)[number], string> = { notify_orders: "Pedidos", notify_handoff: "Consultor", notify_payments: "Pagamentos", notify_production: "Produção", notify_stock: "Stock", notify_reports: "Relatórios" };
+const MSG_STATUS: Record<string, string> = { pendente: "Pendente", incerto: "Incerto (não reenviar)", bloqueado: "Bloqueado", falhado: "Falhou", em_fila: "Na fila (fora do horário)" };
+
+function WhatsAppOps({ sb }: { sb: SupabaseClient }) {
+  const [d, setD] = useState<{ enabled: boolean; global: "telegram" | "whatsapp"; people: WaPerson[]; messages: any[] } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [name, setName] = useState(""); const [num, setNum] = useState("");
+  const auth = async () => `Bearer ${(await sb.auth.getSession()).data.session?.access_token ?? ""}`;
+  const load = useCallback(async () => {
+    const r = await fetch("/api/ops/recipients", { headers: { Authorization: await auth() } });
+    if (r.ok) setD(await r.json());
+  }, [sb]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
+  async function post(body: Record<string, unknown>) {
+    const r = await fetch("/api/ops/recipients", { method: "POST", headers: { "Content-Type": "application/json", Authorization: await auth() }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    setMsg(r.ok ? null : j.error ?? "Não foi possível guardar.");
+    load();
+    return r.ok;
+  }
+  if (!d) return null;
+  return (
+    <div className="tg" style={{ marginTop: 24 }}>
+      <h3>WhatsApp das operações</h3>
+      <p className="staff-intro">
+        {d.enabled ? "Ligado." : <b>Desligado (WHATSAPP_OPS_ENABLED). Pode preparar tudo: só tem efeito quando for ligado.</b>}{" "}
+        Os avisos à equipa pelo WhatsApp são modelos aprovados pela Meta com um botão que abre o portal para a acção (concluir etapa, validar pagamento…).
+        As permissões são as mesmas do Telegram. Se o WhatsApp falhar, o aviso vai pelo Telegram; quem não tem Telegram fica na lista de pendentes e a administração é avisada.
+      </p>
+      <label>Canal por omissão para todos (quem está em «Automático»):{" "}
+        <select value={d.global} onChange={(e) => post({ action: "set_global", value: e.target.value })}>
+          <option value="telegram">Telegram</option><option value="whatsapp">WhatsApp para todos (quem tiver número)</option>
+        </select>
+      </label>
+      {msg && <p className="auth-error" role="alert">{msg}</p>}
+      <h4 style={{ marginTop: 16 }}>Pessoas só com WhatsApp (sem Telegram)</h4>
+      <table className="tg-table">
+        <thead><tr><th>Pessoa</th><th>Número</th>{WA_FLAGS.map((f) => <th key={f}>{WA_FLAG_LABEL[f]}</th>)}<th>Secção</th><th></th></tr></thead>
+        <tbody>
+          {d.people.map((p) => (
+            <tr key={p.id} className={`tg-${p.status}`}>
+              <td><strong>{p.name}</strong></td>
+              <td>{p.whatsapp_number}</td>
+              {WA_FLAGS.map((f) => <td key={f}><input type="checkbox" checked={!!p[f]} disabled={p.status !== "approved"} onChange={() => post({ action: "update_wa_person", id: p.id, [f]: !p[f] })} aria-label={WA_FLAG_LABEL[f]} /></td>)}
+              <td><select value={p.department ?? ""} disabled={p.status !== "approved"} onChange={(e) => post({ action: "update_wa_person", id: p.id, department: e.target.value || null })} aria-label="Secção">
+                <option value="">Todas</option>{Object.entries(TG_DEPTS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select></td>
+              <td className="tg-actions"><button className="btn btn-sm btn-ghost" onClick={() => post({ action: "update_wa_person", id: p.id, status: p.status === "approved" ? "blocked" : "approved" })}>{p.status === "approved" ? "Desligar" : "Ligar"}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <form className="tg-actions" style={{ marginTop: 8 }} onSubmit={async (e) => { e.preventDefault(); if (await post({ action: "add_wa_person", name, whatsapp_number: num })) { setName(""); setNum(""); } }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome" required aria-label="Nome" />
+        <input value={num} onChange={(e) => setNum(e.target.value)} placeholder="+244 9XX XXX XXX" required aria-label="Número WhatsApp" />
+        <button className="btn btn-sm btn-primary" type="submit">Adicionar</button>
+      </form>
+      {d.messages.length > 0 && (
+        <>
+          <h4 style={{ marginTop: 16 }}>Avisos WhatsApp por resolver</h4>
+          <table className="tg-table">
+            <thead><tr><th>Quando</th><th>Pessoa</th><th>Aviso</th><th>Estado</th><th>Motivo</th><th></th></tr></thead>
+            <tbody>
+              {d.messages.map((m) => (
+                <tr key={m.id}>
+                  <td>{new Date(m.created_at).toLocaleString("pt-PT", { timeZone: "Africa/Luanda" })}</td>
+                  <td>{m.recipient_name ?? "—"} <small>{m.number_masked}</small></td>
+                  <td>{m.template}</td>
+                  <td>{MSG_STATUS[m.status] ?? m.status}</td>
+                  <td><small>{m.error ?? "—"}</small></td>
+                  <td>{(m.status === "pendente" || m.status === "incerto") && <button className="btn btn-sm btn-ghost" onClick={() => post({ action: "resolve_message", id: m.id })}>Tratado</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </div>
   );

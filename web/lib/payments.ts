@@ -3,6 +3,7 @@
 import { createHmac } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { staffChatsFor } from "./customer-notify.ts";
+import { plainText, routeStaff } from "./ops-channel.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const kzFmt = (n: number | null | undefined) =>
@@ -233,8 +234,12 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
 
   // Avisa quem valida pagamentos, com o ficheiro e os botões.
   const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
-  const recips = staffChatsFor(proof.customer_ref, (allRecips ?? []).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
   const caption = proofCaption(proof, portalUrl);
+  const recips = (await routeStaff(supa, staffChatsFor(proof.customer_ref, (allRecips ?? []).map((r) => r.chat_id)), {
+    kind: "comprovativo", flags: ["notify_payments"], customerRef: proof.customer_ref, key: `comprovativo:${proof.id}`,
+    target: { id: proof.id }, summary: plainText(caption),
+    params: () => [proof.customer_name ?? "Cliente", kzFmt(input.amount), `${input.bank ?? "banco por indicar"}, ${input.paidOn ?? "data por indicar"}`],
+  })).map((chat_id) => ({ chat_id }));
   const last = stored[stored.length - 1];
   const msgs: { chat_id: number; message_id: number }[] = [];
   for (const r of recips ?? []) {

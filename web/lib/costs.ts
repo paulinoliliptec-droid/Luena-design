@@ -2,6 +2,7 @@
 // Custos internos e margens: só administração (RLS + rotas com { admin: true }).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { kzFmt, tgCall } from "./payments.ts";
+import { plainText, routeStaff } from "./ops-channel.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export { WORK_HOURS_MONTH, hourlyCost, orderCosts, parseQty, crossedMin, marginView, COST_CATEGORIES, type CostInputs, type CostSummary, type MarginRow, type MarginView, type CostCategory } from "./cost-calc.ts";
@@ -51,7 +52,11 @@ export async function addMovement(supa: SupabaseClient, m: Movement, actor: stri
   if (crossedMin(Number(before.stock_qty), stock, Number(before.min_stock))) {
     const { data: rec } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_stock", true);
     const text = `📉 <b>Stock baixo: ${esc(before.name)}</b>\nRestam ${stock} ${esc(before.unit)} (mínimo ${Number(before.min_stock)}).\nÚltimo movimento: ${m.kind} de ${m.qty} por ${esc(actor)}.\nCusto médio actual: ${kzFmt(Number(after?.unit_cost_kz ?? 0))}/${esc(before.unit)}.`;
-    await Promise.all((rec ?? []).map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML" })));
+    const chats = await routeStaff(supa, (rec ?? []).map((r) => r.chat_id), {
+      kind: "alerta", flags: ["notify_stock"], key: `stock:${m.material_id}:${Date.now()}`, target: { id: m.material_id }, summary: plainText(text),
+      params: () => ["stock baixo", `${before.name}: restam ${stock} ${before.unit} (mínimo ${Number(before.min_stock)})`],
+    });
+    await Promise.all(chats.map((chat_id) => tgCall("sendMessage", { chat_id, text, parse_mode: "HTML" })));
   }
   return { ok: true, stock };
 }

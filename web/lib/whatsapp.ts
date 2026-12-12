@@ -1,5 +1,20 @@
 // Mensagens de saída no WhatsApp (pela ElevenLabs). Fora de uma conversa activa, a Meta só permite
 // modelos aprovados: cada modelo tem o nome numa variável de ambiente; sem ela, não se envia nada.
+/**
+ * Variáveis que o prompt do agente usa (secção «Contexto da conversa»). Vão SEMPRE todas nas conversas iniciadas por nós,
+ * para o agente nunca ver um {{nome}} por preencher. Nas conversas iniciadas pelo cliente valem os placeholders do agente.
+ */
+export const AGENT_VAR_DEFAULTS: Record<string, string> = {
+  modo_conversa: "cliente",
+  outbound_reason: "nenhum",
+  customer_name: "",
+  order_code: "",
+  stage: "",
+  tracking_link: "",
+  next_step: "",
+  paid_value: "",
+};
+
 export type WaResult = { ok: boolean; conversation_id?: string; error?: string };
 
 export function waUserId(ref: string | null | undefined): string | null {
@@ -38,7 +53,7 @@ export async function sendTemplate(to: string | null | undefined, templateEnv: s
           parameters: params.map((p) => typeof p === "string" ? { type: "text", text: clean(p) } : { type: "text", parameter_name: p.name, text: clean(p.text) }),
         }],
         agent_id: agent,
-        ...(context ? { conversation_initiation_client_data: { dynamic_variables: context } } : {}),
+        conversation_initiation_client_data: { dynamic_variables: { ...AGENT_VAR_DEFAULTS, ...(context ?? {}) } },
       }),
       signal: AbortSignal.timeout(15_000),
     });

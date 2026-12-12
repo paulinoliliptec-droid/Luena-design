@@ -3,6 +3,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
 import { staffChatsFor } from "./customer-notify.ts";
+import { plainText, routeStaff } from "./ops-channel.ts";
+import { AGENT_VAR_DEFAULTS } from "./whatsapp.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -73,7 +75,7 @@ async function sendWhatsAppTemplate(to: string, params: { consultor: string; cli
         }],
         agent_id: agent,
         // Se o consultor responder, o agente sabe que fala com a equipa e não com um cliente.
-        conversation_initiation_client_data: { dynamic_variables: { modo_conversa: "consultor_interno" } },
+        conversation_initiation_client_data: { dynamic_variables: { ...AGENT_VAR_DEFAULTS, modo_conversa: "consultor_interno", outbound_reason: "escalada" } },
       }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -111,8 +113,12 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
 
   // Telegram: quem recebe avisos de "Consultor" (notify_handoff).
   const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
-  const recips = staffChatsFor(e.customer_ref, (allRecips ?? []).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
   const text = escalationText(e);
+  const recips = (await routeStaff(supa, staffChatsFor(e.customer_ref, (allRecips ?? []).map((r) => r.chat_id)), {
+    kind: "consultor", flags: ["notify_handoff"], department: e.department, customerRef: e.customer_ref, key: `consultor:${e.id}`,
+    target: { id: e.id }, summary: plainText(text),
+    params: () => [e.customer_name ?? "Cliente", phone ?? e.customer_ref ?? "sem número", e.question.slice(0, 300)],
+  })).map((chat_id) => ({ chat_id }));
   const tg: { chat_id: number; message_id: number }[] = [];
   for (const r of recips ?? []) {
     const res = await tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard(e.id) });

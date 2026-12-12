@@ -19,7 +19,7 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron";
+type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron" | "link-de-acao";
 
 // Mapa de permissões: cada rota tem de estar aqui. Uma rota nova sem classificação faz o teste falhar.
 const MAP: Record<string, Guard> = {
@@ -38,6 +38,8 @@ const MAP: Record<string, Guard> = {
   "escaladas": "admin",
   "materiais": "admin",
   "observabilidade": "admin",
+  "ops/acao": "link-de-acao",
+  "ops/recipients": "admin",
   "pagamentos": "admin",
   "ponto": "equipa-propria",
   "producao": "equipa-secao",
@@ -58,6 +60,8 @@ const MUST: Record<Guard, RegExp[]> = {
   "webhook-elevenlabs": [/verifyElevenLabsSignature/],
   "webhook-telegram": [/x-telegram-bot-api-secret-token/],
   "link-de-acesso": [/findActiveLink/],
+  // Botão do modelo WhatsApp: o token autoriza, e a acção volta a verificar as permissões da pessoa (mayDo em runAction).
+  "link-de-acao": [/findActionLink/, /runAction/],
 };
 
 const routes = walk(API).map((f) => ({ file: f, key: relative(API, f).replace(/\/route\.ts$/, "").replace(/\\/g, "/") }));

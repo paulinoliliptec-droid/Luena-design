@@ -7,6 +7,7 @@ import { buildPrompt, generateMockup, museConfigured, type Ref } from "./muse.ts
 import { newOrderCode, provisionalText, validationKeyboard, type Order } from "./orders.ts";
 import { priceLine, unitPrice, type Product } from "./catalog.ts";
 import { staffChatsFor } from "./customer-notify.ts";
+import { plainText, routeStaff, type Flag } from "./ops-channel.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const IMG_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf", "image/svg+xml": "svg" };
@@ -58,6 +59,16 @@ async function sendPhotoTo(chats: number[], png: ArrayBuffer | null, caption: st
     }
     if (!ok) await tgCall("sendMessage", { chat_id: chat, text: caption.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, ...(keyboard ? { reply_markup: keyboard } : {}) });
   }
+}
+
+/** Aviso de criativo: quem tem o WhatsApp como canal recebe o modelo «alerta»; os outros recebem a foto no Telegram. */
+async function alertCreative(supa: SupabaseClient, chats: number[], png: ArrayBuffer | null, caption: string, c: Pick<Creative, "id" | "customer_ref">, flags: Flag[], what: string, keyboard?: unknown) {
+  const tg = await routeStaff(supa, chats, {
+    kind: "alerta", flags, customerRef: c.customer_ref, key: `criativo:${c.id}:${what}:${Date.now()}`,
+    target: { id: c.id }, summary: plainText(caption),
+    params: () => [`criativo #${c.id}`, plainText(caption).split("\n").filter(Boolean).slice(0, 3).join(" · ").slice(0, 280)],
+  });
+  await sendPhotoTo(tg, png, caption, keyboard);
 }
 
 /** Gera (ou volta a gerar) a proposta e guarda-a. Não lança erros: devolve ok/erro. */
@@ -135,13 +146,13 @@ export async function createCreative(supa: SupabaseClient, input: CreativeInput,
   ].join("\n");
   const chats = await staffChats(supa, "notify_orders", c.customer_ref);
   if (gen.ok) {
-    await sendPhotoTo(chats, gen.png, `${header}\n\n✅ Proposta automática enviada ao cliente para aprovação.`);
+    await alertCreative(supa, chats, gen.png, `${header}\n\n✅ Proposta automática enviada ao cliente para aprovação.`, c, ["notify_orders"], "pedido");
     return { id: c.id, generated: true, imageUrl: proposalUrl(origin, c, gen.n) };
   }
   // Plano B: pedido registado, a equipa prepara a proposta.
   const firstClient = paths.find((p) => /\.(png|jpe?g|webp)$/i.test(p));
   const clientImg = firstClient ? await loadStored(supa, firstClient) : null;
-  await sendPhotoTo(chats, clientImg?.bytes ?? null, `${header}\n\n⚠️ <b>A proposta automática não foi gerada</b> (${esc(gen.error.slice(0, 120))}).\n👉 Prepare a proposta e envie-a ao cliente. Veja os ficheiros no portal, separador Criativos.`);
+  await alertCreative(supa, chats, clientImg?.bytes ?? null, `${header}\n\n⚠️ <b>A proposta automática não foi gerada</b> (${esc(gen.error.slice(0, 120))}).\n👉 Prepare a proposta e envie-a ao cliente. Veja os ficheiros no portal, separador Criativos.`, c, ["notify_orders"], "pedido");
   await supa.from("creative_requests").update({ status: "registado" }).eq("id", c.id);
   return { id: c.id, generated: false, imageUrl: null };
 }
@@ -173,7 +184,12 @@ export async function createProvisionalOrder(supa: SupabaseClient, c: Creative, 
   if (order.customer_id) await supa.from("crm_activities").insert({ customer_id: order.customer_id, kind: "sistema", body: `Encomenda provisória ${order.code} criada (proposta visual aprovada).` });
   const text = provisionalText(order, { product: c.product_name, unitPrice: unit, priceText: product ? priceLine(product) : null, notes, creativeId: c.id });
   const { data: admins } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
-  await sendPhotoTo(staffChatsFor(order.customer_ref, (admins ?? []).map((a) => a.chat_id)), png, text, validationKeyboard(order));
+  const tgAdmins = await routeStaff(supa, staffChatsFor(order.customer_ref, (admins ?? []).map((a) => a.chat_id)), {
+    kind: "provisoria", flags: ["notify_payments"], customerRef: order.customer_ref, key: `provisoria:${order.id}`,
+    target: { id: order.id, code: order.code }, summary: plainText(text),
+    params: () => [order!.code, order!.customer_name ?? "Cliente", [c.product_name, quantity ? `${quantity} un.` : null].filter(Boolean).join(", ") || "por confirmar", order!.estimate_kz != null ? `${String(Math.round(Number(order!.estimate_kz))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz` : "por orçamentar"],
+  });
+  await sendPhotoTo(tgAdmins, png, text, validationKeyboard(order));
   return order;
 }
 
@@ -194,7 +210,7 @@ export async function answerCreative(supa: SupabaseClient, id: number, conversat
       notes ? `Notas: ${esc(notes.slice(0, 200))}` : null,
       `\n👉 Preparar o ficheiro de impressão/estampagem no Illustrator a partir desta proposta e do logótipo original (portal → Criativos #${c.id}).`,
     ].filter(Boolean).join("\n");
-    await sendPhotoTo([...new Set([...(await staffChats(supa, "notify_production", c.customer_ref)), ...(await staffChats(supa, "notify_orders", c.customer_ref))])], png, caption);
+    await alertCreative(supa, [...new Set([...(await staffChats(supa, "notify_production", c.customer_ref)), ...(await staffChats(supa, "notify_orders", c.customer_ref))])], png, caption, c, ["notify_production", "notify_orders"], "aprovado");
     const order = await createProvisionalOrder(supa, c, quantity, notes, png);
     return order
       ? { ok: true, orderCode: order.code, message: `Proposta aprovada. Ficou registada a encomenda provisória ${order.code}. Diz ao cliente o código e explica que a equipa vai confirmar o preço final, as quantidades e o prazo; depois de validada, ele recebe os dados de pagamento e só com o pagamento confirmado a encomenda entra em produção. NÃO peças o pagamento agora.` }
@@ -206,11 +222,11 @@ export async function answerCreative(supa: SupabaseClient, id: number, conversat
   if (c.attempts < MAX_ATTEMPTS && museConfigured()) {
     const gen = await runGeneration(supa, c, notes ?? undefined);
     if (gen.ok) {
-      await sendPhotoTo(await staffChats(supa, "notify_orders", c.customer_ref), gen.png, `🎨 <b>Criativo #${c.id}: nova versão</b> (alterações: ${esc((notes ?? "—").slice(0, 200))})`);
+      await alertCreative(supa, await staffChats(supa, "notify_orders", c.customer_ref), gen.png, `🎨 <b>Criativo #${c.id}: nova versão</b> (alterações: ${esc((notes ?? "—").slice(0, 200))})`, c, ["notify_orders"], "versao");
       return { ok: true, message: "Nova proposta gerada. Envia-a ao cliente e pergunta se aprova.", imageUrl: proposalUrl(origin, c, gen.n) };
     }
   }
-  await sendPhotoTo(await staffChats(supa, "notify_orders", c.customer_ref), null,
-    `✏️ <b>Criativo #${c.id}: o cliente pediu alterações</b>\nCliente: ${esc(c.customer_name ?? "—")}${c.customer_ref ? ` (${esc(c.customer_ref)})` : ""}\nAlterações: ${esc((notes ?? "—").slice(0, 500))}\n👉 A equipa prepara a nova proposta (portal → Criativos).`);
+  await alertCreative(supa, await staffChats(supa, "notify_orders", c.customer_ref), null,
+    `✏️ <b>Criativo #${c.id}: o cliente pediu alterações</b>\nCliente: ${esc(c.customer_name ?? "—")}${c.customer_ref ? ` (${esc(c.customer_ref)})` : ""}\nAlterações: ${esc((notes ?? "—").slice(0, 500))}\n👉 A equipa prepara a nova proposta (portal → Criativos).`, c, ["notify_orders"], "alteracoes");
   return { ok: true, message: "Alterações registadas. Diz ao cliente que a equipa vai preparar a nova proposta e enviá-la em breve." };
 }

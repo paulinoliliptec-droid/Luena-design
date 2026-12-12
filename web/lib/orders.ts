@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, kzFmt, tgCall, type Proof } from "./payments.ts";
 import { alreadySent, firstName, notifyCustomer, notifyLine, staffChatsFor } from "./customer-notify.ts";
 import { closeOrderMargin } from "./costs.ts";
+import { plainText, routeStaff } from "./ops-channel.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem 0/O/1/I para não confundir
@@ -132,7 +133,12 @@ export async function createOrderFromProof(supa: SupabaseClient, proof: Proof & 
       order.summary ? `Pedido: ${esc(order.summary.slice(0, 300))}` : null,
       `\n<b>Responda a esta mensagem só com o valor</b> (ex.: 5000). Também pode definir no portal, separador Encomendas.`,
     ].filter(Boolean).join("\n");
-    for (const chat of await adminRecipients(supa, order.customer_ref)) await tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", reply_markup: { force_reply: true, selective: false } });
+    const feeChats = await routeStaff(supa, await adminRecipients(supa, order.customer_ref), {
+      kind: "taxa", flags: ["notify_payments"], customerRef: order.customer_ref, key: `taxa:${order.id}`,
+      target: { id: order.id, code: order.code }, summary: plainText(text),
+      params: () => [order.code, order.delivery_address ?? "morada por confirmar"],
+    });
+    for (const chat of feeChats) await tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", reply_markup: { force_reply: true, selective: false } });
   }
   return order;
 }
@@ -174,7 +180,11 @@ export async function setOrderStatus(supa: SupabaseClient, id: number, status: "
       order.summary ? `Pedido: ${esc(order.summary.slice(0, 300))}` : null,
     ].filter(Boolean).join("\n");
     const { data: allCallers } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").or("notify_payments.eq.true,notify_handoff.eq.true");
-    const callers = staffChatsFor(order.customer_ref, (allCallers ?? []).map((c) => c.chat_id)).map((chat_id) => ({ chat_id }));
+    const callers = (await routeStaff(supa, staffChatsFor(order.customer_ref, (allCallers ?? []).map((c) => c.chat_id)), {
+      kind: "pronta", flags: ["notify_payments", "notify_handoff"], customerRef: order.customer_ref, key: `pronta:${order.id}`,
+      target: { id: order.id, code: order.code }, summary: plainText(text),
+      params: () => [order.code, order.customer_name ?? "Cliente", order.delivery_method === "domicilio" ? `entrega em ${order.delivery_address ?? "morada por confirmar"}` : "levantamento na loja", phone ?? order.customer_ref ?? "sem número"],
+    })).map((chat_id) => ({ chat_id }));
     const sent = await Promise.all((callers ?? []).map((c) => tgCall("sendMessage", {
       chat_id: c.chat_id, text, parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "✅ Entregue / levantada", callback_data: `ord:done:${order.id}` }]] },
@@ -232,8 +242,12 @@ export async function afterProofValidated(supa: SupabaseClient, proof: Proof, or
     const { count } = await supa.from("production_tasks").select("id", { count: "exact", head: true }).eq("order_id", order.id);
     if (!count) {
       const { data: prod } = await supa.from("telegram_recipients").select("chat_id, department").eq("status", "approved").eq("notify_production", true);
-      const targets = staffChatsFor(order.customer_ref, (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department).map((r) => r.chat_id)).map((chat_id) => ({ chat_id }));
       const text = productionOrderText(order);
+      const targets = (await routeStaff(supa, staffChatsFor(order.customer_ref, (prod ?? []).filter((r) => !order.department || !r.department || r.department === order.department).map((r) => r.chat_id)), {
+        kind: "alerta", flags: ["notify_production"], department: order.department, customerRef: order.customer_ref, key: `producao:${order.id}`,
+        target: { id: order.id, code: order.code }, summary: plainText(text),
+        params: () => ["iniciar produção", `pagamento validado da encomenda ${order.code} (${order.customer_name ?? "cliente"}); marque «Em produção» e «Pronta» no portal`],
+      })).map((chat_id) => ({ chat_id }));
       sent = await Promise.all(targets.map((r) => tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", reply_markup: productionKeyboard(order) })));
     }
   }
