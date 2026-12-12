@@ -127,15 +127,16 @@ export async function buildReport(supa: SupabaseClient, p: Period, now = new Dat
 }
 
 /** Números principais para o modelo WhatsApp luena_ops_relatorio. */
-export async function reportFigures(supa: SupabaseClient, p: Period, now = new Date()): Promise<{ label: string; paid: number; inProduction: number; received: number }> {
+export async function reportFigures(supa: SupabaseClient, p: Period, now = new Date()): Promise<{ label: string; registered: number; inProduction: number; received: number }> {
   const { from, to, label } = periodRange(p, now);
   const fromDay = new Date(from.getTime() + LUANDA).toISOString().slice(0, 10), toDay = new Date(to.getTime() + LUANDA - 1).toISOString().slice(0, 10);
-  const [paid, prod, fin] = await Promise.all([
-    supa.from("orders").select("id", { count: "exact", head: true }).gte("paid_at", from.toISOString()).lt("paid_at", to.toISOString()),
+  // {{3}} do modelo diz «foram registadas N encomendas»: conta as encomendas criadas no período (não as pagas).
+  const [registered, prod, fin] = await Promise.all([
+    supa.from("orders").select("id", { count: "exact", head: true }).gte("created_at", from.toISOString()).lt("created_at", to.toISOString()),
     supa.from("orders").select("id", { count: "exact", head: true }).in("status", ["pagamento_validado", "em_producao"]),
     supa.from("finance_entries").select("amount_kz").eq("direction", "entrada").eq("status", "confirmado").gte("occurred_on", fromDay).lte("occurred_on", toDay),
   ]);
-  return { label, paid: paid.count ?? 0, inProduction: prod.count ?? 0, received: sum(fin.data, "amount_kz") };
+  return { label, registered: registered.count ?? 0, inProduction: prod.count ?? 0, received: sum(fin.data, "amount_kz") };
 }
 
 export async function sendReport(supa: SupabaseClient, p: Period): Promise<{ sent: number; text: string }> {
@@ -147,7 +148,7 @@ export async function sendReport(supa: SupabaseClient, p: Period): Promise<{ sen
   const fig = opsEnabled() ? await reportFigures(supa, p).catch(() => null) : null;
   const chats = fig ? await routeStaff(supa, (data ?? []).map((r) => r.chat_id), {
     kind: "relatorio", flags: ["notify_reports"], key: `relatorio:${p}:${fig.label}`, summary: plainText(text),
-    params: () => [p === "dia" ? "diário" : p === "semana" ? "semanal" : "mensal", fig.label, String(fig.paid), String(fig.inProduction), kz(fig.received)],
+    params: () => [p === "dia" ? "diário" : p === "semana" ? "semanal" : "mensal", fig.label, String(fig.registered), String(fig.inProduction), kz(fig.received)],
   }) : (data ?? []).map((r) => r.chat_id);
   let sent = 0;
   for (const r of chats.map((chat_id) => ({ chat_id }))) {
