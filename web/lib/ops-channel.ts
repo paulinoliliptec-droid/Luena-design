@@ -117,6 +117,30 @@ const statusCache = new Map<string, { ok: boolean; reason: string; at: number }>
 export const _clearTemplateCache = () => statusCache.clear();
 
 /** O modelo está APPROVED na Meta para este idioma? Sem META_WA_TOKEN responde «não» (não se envia às cegas). */
+/**
+ * Motivo legível de um erro da Graph API, para ficar em ops_wa_messages.error: código HTTP, code/subcode,
+ * tipo, mensagem e fbtrace_id da Meta. O token (e qualquer coisa parecida com um token) é sempre tapado.
+ */
+export function metaErrorReason(status: number, body: string, token?: string): string {
+  let e: any = null;
+  try { e = JSON.parse(body)?.error ?? null; } catch { /* corpo não é JSON */ }
+  const parts: string[] = [];
+  if (e && typeof e === "object") {
+    const code = [e.code, e.error_subcode].filter((x) => x !== undefined && x !== null).join("/");
+    if (code) parts.push(`code ${code}`);
+    if (e.type) parts.push(String(e.type));
+    if (e.message) parts.push(String(e.message));
+    if (e.error_user_msg) parts.push(String(e.error_user_msg));
+    if (e.fbtrace_id) parts.push(`fbtrace ${e.fbtrace_id}`);
+  } else if (body.trim()) {
+    parts.push(body.trim());
+  }
+  let msg = `Meta HTTP ${status} ao verificar o modelo` + (parts.length ? ` (${parts.join("; ")})` : "");
+  if (token && token.length >= 8) msg = msg.split(token).join("[token]");
+  msg = msg.replace(/\b(EAA|EAAG|EAAB)[A-Za-z0-9]{20,}/g, "[token]").replace(/Bearer\s+\S+/gi, "Bearer [token]");
+  return msg.slice(0, 500);
+}
+
 export async function templateApproved(name: string, lang: string, env: Env = process.env, f: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; reason: string }> {
   const token = env.META_WA_TOKEN?.trim();
   if (!token) return { ok: false, reason: "estado do modelo por confirmar (META_WA_TOKEN em falta)" };
@@ -132,7 +156,10 @@ export async function templateApproved(name: string, lang: string, env: Env = pr
   } catch {
     return { ok: false, reason: "Meta sem resposta ao verificar o modelo" };
   }
-  if (!r.ok) return { ok: false, reason: `Meta HTTP ${r.status} ao verificar o modelo` };
+  if (!r.ok) {
+    const body = await r.text().catch(() => "");
+    return { ok: false, reason: metaErrorReason(r.status, body, token) };
+  }
   const j = (await r.json().catch(() => ({}))) as { data?: { name: string; status: string; language: string }[] };
   const t = (j.data ?? []).find((x) => x.name === name && x.language === lang);
   const res = !t ? { ok: false, reason: `modelo ${name} (${lang}) não existe na Meta` }
@@ -223,7 +250,9 @@ async function sendNow(row: { wa_user: string; template: string; lang: string; p
   } catch { /* incerto */ }
   const state = classifyHttp(status);
   if (state !== "enviado") console.error("ops whatsapp:", row.template, status ?? "sem resposta", String(j?.detail?.message ?? j?.detail ?? "").slice(0, 200));
-  return state === "enviado" ? { state, conversation_id: j.conversation_id } : { state, error: status === null ? "sem resposta (pode ter sido enviado)" : `HTTP ${status}` };
+  const detail = String(j?.detail?.message ?? (typeof j?.detail === "string" ? j.detail : j?.detail ? JSON.stringify(j.detail) : "")).replace(/\b(EAA|EAAG|EAAB)[A-Za-z0-9]{20,}/g, "[token]").slice(0, 300);
+  return state === "enviado" ? { state, conversation_id: j.conversation_id }
+    : { state, error: status === null ? "sem resposta (pode ter sido enviado)" : `ElevenLabs HTTP ${status}${detail ? ` (${detail})` : ""}` };
 }
 
 /** Tenta o WhatsApp para uma pessoa. Regista sempre em ops_wa_messages. */

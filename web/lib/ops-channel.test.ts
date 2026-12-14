@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildOutbound, chooseChannel, classifyHttp, fallbackAfter, maskPhone, opsAllowed, opsEnabled, plainText, routeStaff,
-  templateApproved, templateFor, toE164, _clearTemplateCache, type StaffEvent,
+  metaErrorReason, templateApproved, templateFor, toE164, _clearTemplateCache, type StaffEvent,
 } from "./ops-channel.ts";
 
 // ---------------- Regra de escolha do canal ----------------
@@ -70,6 +70,21 @@ test("guarda: só APPROVED no idioma certo conta", async () => {
   assert.equal((await templateApproved("luena_ops_etapa", "pt_PT", env, meta([{ name: "luena_ops_etapa", status: "APPROVED", language: "pt_BR" }]))).ok, false);
   _clearTemplateCache();
   assert.equal((await templateApproved("luena_ops_etapa", "pt_PT", env, (async () => new Response("{}", { status: 500 })) as any)).ok, false);
+});
+
+test("erro Meta: guarda code, tipo, mensagem e fbtrace, nunca o token", async () => {
+  const tok = "EAAGabcdefghijklmnopqrstuvwxyz0123456789";
+  const body = JSON.stringify({ error: { message: `Invalid OAuth access token - Cannot parse access token ${tok}`, type: "OAuthException", code: 190, error_subcode: 463, fbtrace_id: "AbC123" } });
+  const r = metaErrorReason(401, body, tok);
+  assert.match(r, /^Meta HTTP 401 ao verificar o modelo \(code 190\/463; OAuthException; Invalid OAuth access token/);
+  assert.match(r, /fbtrace AbC123/);
+  assert.ok(!r.includes(tok));
+  assert.ok(!metaErrorReason(400, "Bearer EAAxyzxyzxyzxyzxyzxyzxyzxyz").includes("EAAxyz"));
+  assert.equal(metaErrorReason(500, ""), "Meta HTTP 500 ao verificar o modelo");
+  _clearTemplateCache();
+  const res = await templateApproved("luena_ops_etapa", "pt_PT", { META_WA_TOKEN: tok }, (async () => new Response(body, { status: 401 })) as any);
+  assert.equal(res.ok, false);
+  if (!res.ok) { assert.match(res.reason, /code 190\/463/); assert.ok(!res.reason.includes(tok)); }
 });
 
 test("resposta HTTP: 4xx não saiu; 5xx e sem resposta são incertos (não se repete)", () => {
