@@ -115,3 +115,30 @@ export async function runAction(supa: SupabaseClient, l: ActionLink, action: Act
   await supa.from("audit_logs").insert({ actor, action: `ops_whatsapp.${action}`, target: l.target_code ?? String(l.target_id ?? ""), details: { link: l.id, ok: res.ok } });
   return res;
 }
+
+
+// ---------------- Ficheiros do comprovativo na página da acção ----------------
+
+/** Validade dos links assinados das imagens do comprovativo na página do botão WhatsApp (decisão do Garcia, 14/12: 24 h). */
+export const PROOF_URL_TTL_S = 24 * 60 * 60;
+
+/** Caminhos do Storage válidos (sem «..» nem caminhos absolutos) e o tipo de cada um. */
+export function proofFileKinds(paths: unknown): { path: string; pdf: boolean }[] {
+  if (!Array.isArray(paths)) return [];
+  return paths
+    .filter((x): x is string => typeof x === "string" && x.length > 0 && x.length < 300 && !x.startsWith("/") && !x.includes(".."))
+    .map((path) => ({ path, pdf: path.toLowerCase().endsWith(".pdf") }));
+}
+
+/** Links assinados (24 h) para os ficheiros do comprovativo deste aviso. Só para avisos de comprovativo com alvo. */
+export async function proofFilesFor(supa: SupabaseClient, l: ActionLink): Promise<{ url: string; pdf: boolean }[]> {
+  if (l.kind !== "comprovativo" || !l.target_id) return [];
+  const { data } = await supa.from("payment_proofs").select("storage_paths").eq("id", l.target_id).maybeSingle();
+  const files = proofFileKinds(data?.storage_paths);
+  const out: { url: string; pdf: boolean }[] = [];
+  for (const f of files) {
+    const { data: s } = await supa.storage.from("comprovativos").createSignedUrl(f.path, PROOF_URL_TTL_S);
+    if (s?.signedUrl) out.push({ url: s.signedUrl, pdf: f.pdf });
+  }
+  return out;
+}

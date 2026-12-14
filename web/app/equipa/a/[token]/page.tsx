@@ -1,6 +1,6 @@
 import { serviceClient } from "@/lib/staff-auth";
 import { findActionLink } from "@/lib/ops-channel";
-import { viewFor } from "@/lib/ops-actions";
+import { proofFilesFor, viewFor } from "@/lib/ops-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +22,7 @@ export default async function Acao({ params, searchParams }: { params: Promise<{
     );
   }
   const view = await viewFor(supa, link);
+  const files = await proofFilesFor(supa, link).catch(() => []);
   return (
     <main className="staff-form-wrap" style={{ minHeight: "100vh" }}>
       <div className="staff-form">
@@ -32,6 +33,11 @@ export default async function Acao({ params, searchParams }: { params: Promise<{
         {sp.erro && <p className="auth-error" role="alert">{sp.erro}</p>}
         {view.status && <p className="staff-note">Estado: <strong>{view.status}</strong></p>}
         {link.summary && <p style={{ whiteSpace: "pre-wrap", textAlign: "left" }}>{link.summary}</p>}
+        {files.map((f, i) => f.pdf
+          ? <p key={i} className="staff-note"><a href={f.url} target="_blank" rel="noopener noreferrer">📄 Abrir o comprovativo (PDF){files.length > 1 ? ` ${i + 1}` : ""}</a></p>
+          : <a key={i} href={f.url} target="_blank" rel="noopener noreferrer" style={{ display: "block", margin: "12px 0" }}>
+              <img src={f.url} alt={`Comprovativo${files.length > 1 ? ` ${i + 1}` : ""}`} style={{ width: "100%", height: "auto", borderRadius: 8, border: "1px solid #ddd" }} />
+            </a>)}
         {view.actions.map((a) => (
           <form key={a.id} method="post" action="/api/ops/acao">
             <input type="hidden" name="token" value={token} />

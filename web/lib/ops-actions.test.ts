@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mayDo } from "./ops-actions.ts";
+import { mayDo, PROOF_URL_TTL_S, proofFileKinds } from "./ops-actions.ts";
 
 const who = (o: Partial<{ status: string; notify_payments: boolean; notify_production: boolean; notify_handoff: boolean; notify_orders: boolean; department: string | null }>) =>
   ({ name: "X", status: "approved", notify_payments: false, notify_production: false, notify_handoff: false, notify_orders: false, department: null, ...o });
@@ -26,4 +26,10 @@ test("acções do link: escaladas só para consultores", () => {
 test("acções do link: pessoa desligada ou sem registo não faz nada", () => {
   assert.equal(mayDo("pay_ok", who({ status: "blocked", notify_payments: true }), null), false);
   assert.equal(mayDo("pay_ok", null, null), false);
+});
+
+test("comprovativo na página da acção: links de 24 h e só caminhos seguros", () => {
+  assert.equal(PROOF_URL_TTL_S, 86400);
+  assert.deepEqual(proofFileKinds(["11/a.jpg", "11/b.PDF", "../x.jpg", "/etc/x", 3, ""]), [{ path: "11/a.jpg", pdf: false }, { path: "11/b.PDF", pdf: true }]);
+  assert.deepEqual(proofFileKinds(null), []);
 });
