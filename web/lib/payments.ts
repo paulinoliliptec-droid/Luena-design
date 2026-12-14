@@ -151,19 +151,36 @@ async function tg(method: string, body: Record<string, unknown> | FormData): Pro
   if (!token) return null;
   // Fora do horário, os avisos novos para a equipa ficam na fila (saem no dia útil seguinte).
   if (await maybeQueue(method, body)) return null;
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      ...(body instanceof FormData ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const j = await r.json().catch(() => null);
-    if (!r.ok) console.error("telegram:", method, r.status, j?.description);
-    return j?.ok ? j.result : null;
-  } catch {
-    console.error("telegram: sem resposta", method);
-    return null;
+  const attempts = TG_IDEMPOTENT.has(method) ? 2 : 1; // enviar mensagens nunca se repete (podia duplicar)
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        ...(body instanceof FormData ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok && !tgHarmless(j?.description)) console.error("telegram:", method, r.status, j?.description);
+      return j?.ok ? j.result : null;
+    } catch (e) {
+      if (i < attempts) { await new Promise((res) => setTimeout(res, 800)); continue; }
+      console.error("telegram: sem resposta", method, tgCause(e), attempts > 1 ? `(${attempts} tentativas)` : "");
+      return null;
+    }
   }
+  return null;
+}
+
+/** Métodos que se podem repetir sem efeitos duplicados (editar/tirar botões, responder a um clique). */
+export const TG_IDEMPOTENT = new Set(["editMessageReplyMarkup", "editMessageText", "answerCallbackQuery", "deleteMessage", "getFile", "setWebhook", "getMe"]);
+/** «message is not modified» = os botões já estavam como pedido; não é falha. */
+export const tgHarmless = (d?: string | null) => typeof d === "string" && /message is not modified/i.test(d);
+/** Motivo de rede legível (sem segredos): timeout, ECONNRESET, ENOTFOUND… */
+export function tgCause(e: unknown): string {
+  if (!(e instanceof Error)) return String(e).slice(0, 120);
+  const c: any = (e as any).cause;
+  const code = c?.code ?? c?.name ?? (e.name === "TimeoutError" ? "timeout 15 s" : e.name);
+  return `${code}${c?.message && c.message !== code ? ` ${String(c.message).slice(0, 120)}` : ""}`;
 }
 export const tgCall = tg;
 

@@ -13,6 +13,7 @@
 // Sem retries: se o resultado for incerto, fica registado e ninguém reenvia sozinho.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendTemplate, waUserId, type TemplateParam, type WaResult } from "./whatsapp.ts";
+import { logError } from "./observe.ts";
 
 export type NotifyMoment = "VALIDADA" | "PAGAMENTO" | "ETAPA" | "PRONTA" | "ENTREGUE";
 export type NotifyFacts = {
@@ -209,6 +210,8 @@ export async function notifyCustomer(
     };
     await supa.from("orders").update({ notifications: [...list, entry] }).eq("id", order.id);
     order.notifications = [...list, entry];
+    // Só falhas a sério (os «saltados» de propósito — modo test, opt-out, modelo inactivo, agrupado — não contam).
+    if (!r.ok && !r.skipped) logError("whatsapp cliente", `${template ?? moment} → falhado: ${r.error ?? "sem motivo"}`.slice(0, 400), { encomenda: order.code, aviso: kind });
     return r;
   } catch (e) {
     console.error("aviso ao cliente:", e instanceof Error ? e.message : e);

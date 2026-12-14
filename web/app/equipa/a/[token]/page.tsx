@@ -34,7 +34,12 @@ export default async function Acao({ params, searchParams }: { params: Promise<{
         {view.status && <p className="staff-note">Estado: <strong>{view.status}</strong></p>}
         {link.summary && <p style={{ whiteSpace: "pre-wrap", textAlign: "left" }}>{link.summary}</p>}
         {files.map((f, i) => f.pdf
-          ? <p key={i} className="staff-note"><a href={f.url} target="_blank" rel="noopener noreferrer">📄 Abrir o comprovativo (PDF){files.length > 1 ? ` ${i + 1}` : ""}</a></p>
+          ? <div key={i} style={{ margin: "12px 0" }}>
+              <a href={f.url} target="_blank" rel="noopener noreferrer" className="btn btn-ghost" style={{ width: "100%" }}>📄 Abrir o comprovativo (PDF){files.length > 1 ? ` ${i + 1}` : ""}</a>
+              <p role="note" style={{ background: "#fff4d6", border: "2px solid #f28f3f", borderRadius: 8, padding: "10px 12px", marginTop: 8, fontWeight: 700, color: "#7a3b00", textAlign: "left" }}>
+                ⚠️ O comprovativo é um PDF: toque em «Abrir o comprovativo (PDF)» acima para o ver. Confirme o valor e a conta antes de validar.
+              </p>
+            </div>
           : <a key={i} href={f.url} target="_blank" rel="noopener noreferrer" style={{ display: "block", margin: "12px 0" }}>
               <img src={f.url} alt={`Comprovativo${files.length > 1 ? ` ${i + 1}` : ""}`} style={{ width: "100%", height: "auto", borderRadius: 8, border: "1px solid #ddd" }} />
             </a>)}

@@ -57,8 +57,9 @@ async function sendTo(token: string, chat: string | number, text: string): Promi
     });
     if (!r.ok) console.error("telegram: HTTP", r.status);
     return r.ok;
-  } catch {
-    console.error("telegram: sem resposta");
+  } catch (e) {
+    const c: any = e instanceof Error ? (e as any).cause : null;
+    console.error("telegram: sem resposta sendMessage", c?.code ?? (e instanceof Error ? e.name : ""));
     return false;
   }
 }

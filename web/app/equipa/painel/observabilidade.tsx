@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { staffApi } from "./producao";
+import type { WaHealth } from "@/lib/observe-whatsapp";
 
 type Err = { id: number; source: string; message: string; detail: Record<string, unknown> | null; count: number; first_at: string; last_at: string; resolved_at: string | null };
 type Conv = { started_at: string | null; usage: { credits: number | null; usd: number | null; llm_usd: number | null; tokens_in: number; tokens_cached: number; tokens_out: number; tool_errors: number; model: string | null } | null };
@@ -18,6 +19,7 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
   const [muse, setMuse] = useState<{ ok: boolean; created_at: string }[]>([]);
   const [health, setHealth] = useState<{ lastSync: string | null; outbox: number; outboxNext: string | null }>({ lastSync: null, outbox: 0, outboxNext: null });
   const [el, setEl] = useState<{ tier: string | null; used: number | null; limit: number | null; reset_unix: number | null } | null | undefined>(undefined);
+  const [wa, setWa] = useState<WaHealth | null | undefined>(undefined);
   const [showResolved, setShowResolved] = useState(false);
   const [report, setReport] = useState<{ p: string; text: string } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -35,7 +37,7 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
     ]);
     setErrs((e.data as Err[]) ?? []); setConvs((c.data as Conv[]) ?? []); setMuse(m.data ?? []);
     setHealth({ lastSync: last.data?.updated_at ?? null, outbox: ob.count ?? 0, outboxNext: ob.data?.[0]?.deliver_after ?? null });
-    staffApi(sb, "/api/observabilidade", {}).then((r) => setEl(r.ok ? r.data.elevenlabs : null));
+    staffApi(sb, "/api/observabilidade", {}).then((r) => { setEl(r.ok ? r.data.elevenlabs : null); setWa(r.ok ? r.data.whatsapp : null); });
     sb.from("rls_test_runs").select("ran_at, passed, failed, results").order("ran_at", { ascending: false }).limit(1).maybeSingle().then(({ data }) => setRls(data as any));
   }, [sb]);
   useEffect(() => { load(); }, [load]);
@@ -79,6 +81,7 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
         <div className="kpi kpi-static"><span>Agente este mês</span><strong>{usd(tMonth.usd)}</strong><small>{tMonth.n} conversas · média {usd(tMonth.n ? tMonth.usd / tMonth.n : 0)}</small></div>
         <div className="kpi kpi-static"><span>Tokens este mês</span><strong>{nf(tMonth.tokens)}</strong><small>{tMonth.toolErr ? `${tMonth.toolErr} erros de ferramentas` : "sem erros de ferramentas"}</small></div>
         <div className="kpi kpi-static"><span>Saldo ElevenLabs</span><strong>{el === undefined ? "…" : el?.limit ? `${Math.round(100 * (1 - (el.used ?? 0) / el.limit))}% livre` : "—"}</strong><small>{el?.limit ? `${nf(el.used ?? 0)} de ${nf(el.limit)} créditos${el.reset_unix ? ` · renova a ${new Date(el.reset_unix * 1000).toLocaleDateString("pt-PT")}` : ""}` : "sem chave da API"}</small></div>
+        <div className={`kpi kpi-static ${wa && (wa.equipa.falhas + wa.clientes.falhas) ? "kpi-alert" : ""}`}><span>WhatsApp (30 dias)</span><strong>{wa === undefined ? "…" : wa ? `${wa.equipa.falhas + wa.clientes.falhas} falhas` : "—"}</strong><small>{wa ? `equipa ${wa.equipa.enviados}/${wa.equipa.total} · clientes ${wa.clientes.enviados}/${wa.clientes.total - wa.clientes.saltados} enviados` : "sem dados"}</small></div>
         <div className="kpi kpi-static"><span>Imagens Muse (mês)</span><strong>{muse.filter((m) => day(m.created_at).startsWith(month)).length}</strong><small>{muse.filter((m) => !m.ok).length} falharam (30 dias)</small></div>
       </div>
 
@@ -98,6 +101,26 @@ export function Observabilidade({ sb }: { sb: SupabaseClient }) {
           </ul>
         )}
         <p className="staff-note">Os testes de permissões correm todos os dias às 6h: simulam um visitante anónimo, o administrador, um funcionário, um responsável de secção e um administrador desactivado, e confirmam que cada um só vê e altera o que lhe é permitido. Os dados de teste são apagados no fim.</p>
+      </section>
+
+      <section className="rh-panel">
+        <h2>WhatsApp: avisos à equipa e aos clientes (30 dias)</h2>
+        {wa === undefined ? <p className="staff-note">A carregar…</p> : !wa ? <p className="staff-note">Sem dados.</p> : (<>
+          <ul className="obs-health">
+            <li className={wa.equipa.falhas ? "bad" : "ok"}>Equipa: {wa.equipa.enviados} enviados de {wa.equipa.total}{Object.entries(wa.equipa.porEstado).length ? ` · ${Object.entries(wa.equipa.porEstado).map(([k, v]) => `${k} ${v}`).join(" · ")}` : ""}</li>
+            <li className={wa.clientes.falhas ? "bad" : "ok"}>Clientes: {wa.clientes.enviados} enviados, {wa.clientes.falhas} falhados, {wa.clientes.saltados} não enviados de propósito (modo teste, opt-out, modelo inactivo ou agrupado)</li>
+          </ul>
+          {wa.falhas.length === 0 ? <p className="staff-note">Sem falhas. 👍</p> : (
+            <div className="rh-scroll"><table className="rh-table">
+              <thead><tr><th>Quando</th><th>Onde</th><th>Modelo</th><th>Estado</th><th>Motivo</th><th>Destino</th></tr></thead>
+              <tbody>{wa.falhas.map((f, i) => (
+                <tr key={i}><td>{when(f.at)}</td><td>{f.onde}</td><td><code>{f.modelo ?? "—"}</code></td><td>{f.estado}</td>
+                  <td className="fin-desc"><code className="obs-msg">{f.motivo ?? "—"}</code></td><td>{f.destino ?? "—"}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+          <p className="staff-note">Cada falha também aparece em «Erros e falhas» (onde: «whatsapp equipa» ou «whatsapp cliente»), com o motivo da Meta ou da ElevenLabs. Nada é reenviado sozinho: um aviso falhado à equipa segue pelo Telegram ou fica pendente com alerta à administração.</p>
+        </>)}
       </section>
 
       <section className="rh-panel">

@@ -17,6 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTestCustomer, staffChatsFor, testNumbers } from "./customer-notify.ts";
 import { currentOffHours } from "./off-hours.ts";
 import { AGENT_VAR_DEFAULTS } from "./whatsapp.ts";
+import { logError } from "./observe.ts";
 
 type Env = Record<string, string | undefined>;
 export type Channel = "telegram" | "whatsapp";
@@ -326,6 +327,7 @@ export async function routeStaff(supa: SupabaseClient, chats: number[], ev: Staf
       let res: { state: SendState; reason?: string; id?: number };
       try { res = await deliver(supa, ev, t, env); } catch (e) { res = { state: "falhado", reason: e instanceof Error ? e.message.slice(0, 200) : "erro" }; }
       const next = fallbackAfter(res.state, t.chat !== null);
+      if (next !== "done") logOpsFailure(ev.kind, templateFor(ev.kind, env).name, t.number, res.state, res.reason, next === "telegram" ? "seguiu pelo Telegram" : "ficou pendente (admin avisado)");
       if (next === "telegram") keep.push(t.chat!);
       if (next === "pending") {
         if (res.id) await supa.from("ops_wa_messages").update({ status: "pendente", updated_at: new Date().toISOString() }).eq("id", res.id);
@@ -337,6 +339,18 @@ export async function routeStaff(supa: SupabaseClient, chats: number[], ev: Staf
     console.error("ops whatsapp: falhou, segue pelo Telegram:", e instanceof Error ? e.message : e);
     return chats;
   }
+}
+
+/**
+ * Regista uma falha do WhatsApp da equipa em Observabilidade (app_errors), agrupada por modelo + motivo.
+ * O fbtrace da Meta muda a cada pedido: fica só no detalhe, para não partir o agrupamento.
+ */
+export function opsFailureMessage(template: string, state: string, reason?: string): string {
+  const r = (reason ?? state).replace(/;?\s*fbtrace [\w-]+/g, "");
+  return `${template} → ${state}: ${r}`.slice(0, 400);
+}
+function logOpsFailure(kind: OpsKind, template: string, number: string, state: string, reason: string | undefined, outcome: string): void {
+  logError("whatsapp equipa", opsFailureMessage(template, state, reason), { aviso: kind, destino: maskPhone(number), resultado: outcome, motivo_completo: reason ?? null });
 }
 
 /** Envia os avisos WhatsApp que ficaram na fila fora do horário. Chamado pelo agendador (a cada 5 min). */
@@ -353,13 +367,15 @@ export async function flushOpsQueue(supa: SupabaseClient, env: Env = process.env
     const st = allowed ? await templateApproved(m.template, m.lang, env) : { ok: false as const, reason: "número não autorizado (fase de teste)" };
     if (!st.ok) {
       await supa.from("ops_wa_messages").update({ status: "pendente", error: st.reason, updated_at: new Date().toISOString() }).eq("id", m.id);
+      logOpsFailure(m.kind, m.template, m.wa_user, "pendente", st.reason, "fila: não enviado (admin avisado)");
       await alertAdmins(supa, `⚠️ <b>Aviso WhatsApp da fila não enviado</b> a ${escHtml(m.recipient_name ?? "—")} (${m.number_masked}).\nMotivo: ${escHtml(st.reason)}`, [m.wa_user]);
       continue;
     }
     const res = await sendNow({ wa_user: m.wa_user, template: m.template, lang: m.lang, params: m.params, button_suffix: m.button_suffix, kind: m.kind }, env);
     await supa.from("ops_wa_messages").update({ status: res.state === "enviado" ? "enviado" : "pendente", error: res.error ?? null, el_conversation_id: res.conversation_id ?? null, updated_at: new Date().toISOString() }).eq("id", m.id);
-    if (res.state === "enviado") n++;
-    else await alertAdmins(supa, `⚠️ <b>Aviso WhatsApp da fila ${res.state === "incerto" ? "com resultado incerto" : "falhou"}</b> a ${escHtml(m.recipient_name ?? "—")} (${m.number_masked}). Não é reenviado automaticamente.`, [m.wa_user]);
+    if (res.state === "enviado") { n++; continue; }
+    logOpsFailure(m.kind, m.template, m.wa_user, res.state, res.error, "fila: não reenviado (admin avisado)");
+    await alertAdmins(supa, `⚠️ <b>Aviso WhatsApp da fila ${res.state === "incerto" ? "com resultado incerto" : "falhou"}</b> a ${escHtml(m.recipient_name ?? "—")} (${m.number_masked}). Não é reenviado automaticamente.`, [m.wa_user]);
   }
   return n;
 }
