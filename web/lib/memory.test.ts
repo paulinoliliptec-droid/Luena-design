@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildMemory, isNoise, normalizePhone, sanitize, type MemoryInput } from "./memory.ts";
+import { buildMemory, isNoise, memoryAllowed, normalizePhone, sanitize, type MemoryInput } from "./memory.ts";
 import { toolAuthorized } from "./tool-auth.ts";
 
 const base: MemoryInput = { conversations: [], order: null, creative: null, escalation: null, crmName: null, optedOut: false, origin: "https://x.test" };
@@ -91,4 +91,11 @@ test("memória: header secreto errado ou em falta → não autorizado", () => {
   } finally {
     if (prev === undefined) delete process.env.AGENT_TOOL_SECRET; else process.env.AGENT_TOOL_SECRET = prev;
   }
+});
+
+test("memória: só números de teste até MEMORIA_CLIENTE=live", () => {
+  const env = { WHATSAPP_TEST_NUMBERS: "351961767411" };
+  assert.equal(memoryAllowed("+351961767411", env), true);
+  assert.equal(memoryAllowed("+244939398301", env), false);
+  assert.equal(memoryAllowed("+244939398301", { ...env, MEMORIA_CLIENTE: "live" }), true);
 });

@@ -1,7 +1,7 @@
 import { serviceClient } from "@/lib/staff-auth";
 import { toolAuthorized } from "@/lib/tool-auth";
 import { resolveCustomerPhone } from "@/lib/payments";
-import { loadMemory, normalizePhone } from "@/lib/memory";
+import { loadMemory, memoryAllowed, normalizePhone } from "@/lib/memory";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   if (!supa) return Response.json({ encontrado: false });
   try {
     const phone = normalizePhone(await resolveCustomerPhone(str(b.caller_id, 64), conversationId));
-    if (!phone) return Response.json({ encontrado: false });
+    if (!phone || !memoryAllowed(phone)) return Response.json({ encontrado: false });
     return Response.json(await loadMemory(supa, phone, conversationId, new URL(req.url).origin));
   } catch (e) {
     console.error("memoria:", e instanceof Error ? e.message : e);

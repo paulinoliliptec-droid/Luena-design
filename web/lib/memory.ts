@@ -3,6 +3,12 @@
 // criativo e escaladas), por isso nunca fica desactualizado quando a equipa muda um estado no portal/Telegram.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { STATUS_LABEL } from "./orders.ts";
+import { isTestCustomer } from "./customer-notify.ts";
+
+/** MEMORIA_CLIENTE=live liga para todos; senão (por omissão) só para os números de teste (WHATSAPP_TEST_NUMBERS). */
+export function memoryAllowed(phone: string, env: Record<string, string | undefined> = process.env): boolean {
+  return (env.MEMORIA_CLIENTE ?? "").trim().toLowerCase() === "live" || isTestCustomer(phone, env);
+}
 
 export const MEMORY_DAYS = 30;
 const MAX_SUMMARY = 600;
