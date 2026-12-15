@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
 import { staffChatsFor } from "./customer-notify.ts";
-import { plainText, routeStaff } from "./ops-channel.ts";
+import { deliver, plainText, routeStaff } from "./ops-channel.ts";
 import { AGENT_VAR_DEFAULTS } from "./whatsapp.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -14,6 +14,7 @@ export const REASONS: Record<string, string> = {
   negociacao: "Negociação de preço/condições",
   pedido_humano: "Cliente pediu para falar com uma pessoa",
   encomenda_existente: "Estado de uma encomenda",
+  valor_alto: "Encomenda de 1.000.000 Kz ou mais (modalidade de pagamento)",
   outro: "Outro",
 };
 
@@ -86,6 +87,13 @@ async function sendWhatsAppTemplate(to: string, params: { consultor: string; cli
   }
 }
 
+/** Valores altos (≥ 1 milhão Kz) vão só para estas pessoas (app_settings «escalada_valor_alto_chats»; por omissão o Elísio). */
+export const HIGH_VALUE_DEFAULT_CHATS = [7390413873];
+export function highValueChats(value: unknown): number[] {
+  const list = Array.isArray(value) ? value.map(Number).filter((n) => Number.isFinite(n) && n !== 0) : [];
+  return list.length ? list : HIGH_VALUE_DEFAULT_CHATS;
+}
+
 export type EscalationInput = {
   conversationId: string | null; callerId: string | null; customerName: string | null;
   question: string; reason: string | null; urgency: string | null; department: string | null;
@@ -111,9 +119,11 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   const e = row as Escalation;
   if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} para consultor: ${input.question.slice(0, 300)}` });
 
+  const text = escalationText(e);
+  if (e.reason === "valor_alto") return notifyHighValue(supa, e, text, phone);
+
   // Telegram: quem recebe avisos de "Consultor" (notify_handoff).
   const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
-  const text = escalationText(e);
   const recips = (await routeStaff(supa, staffChatsFor(e.customer_ref, (allRecips ?? []).map((r) => r.chat_id)), {
     kind: "consultor", flags: ["notify_handoff"], department: e.department, customerRef: e.customer_ref, key: `consultor:${e.id}`,
     target: { id: e.id }, summary: plainText(text),
@@ -139,6 +149,34 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   }
   await supa.from("escalations").update({ notifications: { telegram: tg, whatsapp: wa } }).eq("id", e.id);
   return { id: e.id, telegram: tg.length, whatsapp: wa.filter((w: any) => w.ok).length, duplicate: false };
+}
+
+/** Valor alto: Telegram E WhatsApp (os dois, não um ou outro) só para as pessoas definidas. */
+async function notifyHighValue(supa: SupabaseClient, e: Escalation, text: string, phone: string | null) {
+  const { data: setting } = await supa.from("app_settings").select("value").eq("key", "escalada_valor_alto_chats").maybeSingle();
+  const wanted = highValueChats(setting?.value);
+  const { data: people } = await supa.from("telegram_recipients").select("chat_id, name, whatsapp_number").eq("status", "approved").in("chat_id", wanted);
+  const chats = staffChatsFor(e.customer_ref, (people ?? []).map((p) => Number(p.chat_id)));
+  const tg: { chat_id: number; message_id: number }[] = [];
+  for (const chat of chats) {
+    const res = await tgCall("sendMessage", { chat_id: chat, text: `💰 <b>Valor alto (≥ 1.000.000 Kz)</b>\n${text}`, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard(e.id) });
+    if (res?.message_id) tg.push({ chat_id: chat, message_id: res.message_id });
+  }
+  const wa: unknown[] = [];
+  for (const p of people ?? []) {
+    if (!p.whatsapp_number || !chats.includes(Number(p.chat_id))) continue;
+    try {
+      const r = await deliver(supa, {
+        kind: "consultor", flags: ["notify_handoff"], customerRef: e.customer_ref, key: `consultor:${e.id}`, target: { id: e.id },
+        summary: plainText(text), params: () => [e.customer_name ?? "Cliente", phone ?? e.customer_ref ?? "sem número", `[VALOR ALTO] ${e.question}`.slice(0, 300)],
+      }, { ref: `tg:${p.chat_id}`, name: p.name, number: p.whatsapp_number, chat: Number(p.chat_id) });
+      wa.push({ chat_id: p.chat_id, state: r.state, reason: r.reason ?? null });
+    } catch (err) {
+      wa.push({ chat_id: p.chat_id, state: "falhado", reason: err instanceof Error ? err.message.slice(0, 200) : "erro" });
+    }
+  }
+  await supa.from("escalations").update({ notifications: { telegram: tg, whatsapp: wa } }).eq("id", e.id);
+  return { id: e.id, telegram: tg.length, whatsapp: wa.filter((w: any) => w.state === "enviado" || w.state === "em_fila").length, duplicate: false };
 }
 
 /** Consultor assume (vai ligar) ou marca como resolvido. Actualiza as mensagens Telegram de todos. */

@@ -150,3 +150,11 @@ test("número do cliente nas conversas iniciadas por um modelo de saída", async
   assert.equal(phoneFromConversation({ metadata: { whatsapp: { recipient: { phone: "244923000000" } } } }), "+244923000000");
   assert.equal(phoneFromConversation({}), null);
 });
+
+test("escalada de valor alto: motivo existe e destinatários por omissão = Elísio", async () => {
+  const { REASONS, highValueChats, HIGH_VALUE_DEFAULT_CHATS } = await import("./escalations.ts");
+  assert.ok(REASONS.valor_alto);
+  assert.deepEqual(highValueChats(null), HIGH_VALUE_DEFAULT_CHATS);
+  assert.deepEqual(highValueChats([]), HIGH_VALUE_DEFAULT_CHATS);
+  assert.deepEqual(highValueChats([123, "456", "x"]), [123, 456]);
+});
