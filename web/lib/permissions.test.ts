@@ -28,6 +28,7 @@ const MAP: Record<string, Guard> = {
   "agent/criativo": "agente",
   "agent/criativo/resposta": "agente",
   "agent/escalar": "agente",
+  "agent/memoria/consultar": "agente",
   "catalogo": "admin",
   "elevenlabs/sync": "cron",
   "elevenlabs/webhook": "webhook-elevenlabs",
