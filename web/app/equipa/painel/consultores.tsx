@@ -12,6 +12,19 @@ type Esc = {
 const DEPT: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
 const REASON: Record<string, string> = { pergunta_complexa: "Pergunta complexa", reclamacao: "Reclamação", negociacao: "Negociação", pedido_humano: "Pediu uma pessoa", encomenda_existente: "Estado de encomenda", outro: "Outro" };
 const ST: Record<Esc["status"], { l: string; c: string }> = { aberta: { l: "Por atender", c: "pill-red" }, em_contacto: { l: "Em contacto", c: "" }, resolvida: { l: "Resolvida", c: "pill-green" } };
+type Pricer = { chat_id: number; name: string | null; can_price: boolean; notify_handoff: boolean };
+type Quote = {
+  id: number; escalation_id: number | null; customer_name: string | null; customer_ref: string | null; status: string; resultado: string | null;
+  product: string | null; quantity: number | null; total_kz: number | null; deadline_text: string | null; reported_by: string | null;
+  approved_by: string | null; valid_until: string | null; order_id: number | null; source: string | null; created_at: string; lost_reason: string | null;
+};
+const QST: Record<string, { l: string; c: string }> = {
+  rascunho: { l: "Rascunho", c: "" }, por_aprovar: { l: "Por aprovar", c: "pill-red" }, oficial: { l: "Oficial", c: "pill-green" },
+  enviado: { l: "Enviado ao cliente", c: "pill-green" }, aceite: { l: "Aceite", c: "pill-green" }, recusado: { l: "Recusado", c: "" },
+  expirado: { l: "Expirado", c: "" }, perdido: { l: "Perdido", c: "" },
+};
+const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
+const ELISIO = 7390413873;
 const when = (s: string) => new Date(s).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" });
 
 export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCustomer: (id: string) => void }) {
@@ -20,13 +33,20 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
   const [filter, setFilter] = useState<"abertas" | "todas">("abertas");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [note, setNote] = useState<Record<number, string>>({});
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [pricers, setPricers] = useState<Pricer[]>([]);
 
   const load = useCallback(async () => {
-    const [{ data: c }, { data: e }] = await Promise.all([
+    const [{ data: c }, { data: e }, { data: q }, { data: p }] = await Promise.all([
       sb.from("escalation_contacts").select("*").order("active", { ascending: false }).order("name"),
       (filter === "abertas" ? sb.from("escalations").select("*").neq("status", "resolvida") : sb.from("escalations").select("*"))
         .order("created_at", { ascending: false }).limit(100),
+      sb.from("quotes").select("id, escalation_id, customer_name, customer_ref, status, resultado, product, quantity, total_kz, deadline_text, reported_by, approved_by, valid_until, order_id, source, created_at, lost_reason")
+        .order("created_at", { ascending: false }).limit(50),
+      sb.from("telegram_recipients").select("chat_id, name, can_price, notify_handoff").eq("status", "approved").order("name"),
     ]);
+    setQuotes((q as Quote[]) ?? []);
+    setPricers((p as Pricer[]) ?? []);
     setContacts((c as Contact[]) ?? []);
     setEscs((e as Esc[]) ?? []);
   }, [sb, filter]);
@@ -56,6 +76,18 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
     });
     const j = await r.json().catch(() => ({}));
     setMsg(r.ok ? { ok: true, text: action === "take" ? `Escalada #${e.id} ficou consigo. Ligue ao cliente.` : `Escalada #${e.id} resolvida.` } : { ok: false, text: j.error ?? "Não foi possível." });
+    load();
+  }
+
+  async function setPricer(p: Pricer) {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch("/api/orcamentos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+      body: JSON.stringify({ chat_id: p.chat_id, can_price: !p.can_price }),
+    });
+    const j = await r.json().catch(() => ({}));
+    setMsg(r.ok ? { ok: true, text: `${p.name ?? "Pessoa"}: ${!p.can_price ? "pode dar preço" : "deixou de dar preço"}.` } : { ok: false, text: j.error ?? "Não foi possível." });
     load();
   }
 
@@ -103,6 +135,46 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
             })}
           </ul>
         )}
+      </section>
+
+      <section className="rh-panel">
+        <h2>Orçamentos (relato das chamadas)</h2>
+        <p className="staff-note">Depois de ligar ao cliente, o consultor responde à escalada no Telegram com voz ou texto (ou «Responder por perguntas»). O preço só fica oficial com quem está autorizado; acima de 1.000.000 Kz, só o Elísio.</p>
+        {quotes.length === 0 ? <p className="staff-note">Ainda não há orçamentos.</p> : (
+          <table className="rh-table">
+            <thead><tr><th>#</th><th>Cliente</th><th>Pedido</th><th>Total</th><th>Estado</th><th>Relato / aprovação</th><th>Válido até</th></tr></thead>
+            <tbody>
+              {quotes.map((q) => (
+                <tr key={q.id}>
+                  <td>{q.id}{q.escalation_id ? <small className="staff-note"> (esc. #{q.escalation_id})</small> : null}</td>
+                  <td>{q.customer_name ?? "—"}<br /><small className="staff-note">{q.customer_ref ?? ""}</small></td>
+                  <td>{q.product ?? "—"}{q.quantity ? ` · ${q.quantity} un.` : ""}{q.deadline_text ? <><br /><small className="staff-note">Prazo: {q.deadline_text}</small></> : null}</td>
+                  <td>{kz(q.total_kz)}</td>
+                  <td><span className={`pill ${QST[q.status]?.c ?? ""}`}>{QST[q.status]?.l ?? q.status}</span>{q.lost_reason ? <><br /><small className="staff-note">{q.lost_reason}</small></> : null}</td>
+                  <td><small>{q.reported_by ?? "—"}{q.source ? ` (${q.source})` : ""}{q.approved_by ? ` · aprovado: ${q.approved_by}` : ""}</small></td>
+                  <td>{q.valid_until ? new Date(`${q.valid_until}T12:00:00Z`).toLocaleDateString("pt-PT") : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="rh-panel">
+        <h2>Autorizados a dar preço</h2>
+        <p className="staff-note">Quem estiver ligado pode confirmar ou aprovar preços no Telegram. Os outros consultores relatam e o preço vai para aprovação. O Elísio está sempre autorizado.</p>
+        <table className="rh-table">
+          <thead><tr><th>Pessoa (Telegram)</th><th>Recebe escaladas</th><th>Pode dar preço</th></tr></thead>
+          <tbody>
+            {pricers.map((p) => (
+              <tr key={p.chat_id}>
+                <td>{p.name ?? p.chat_id}</td>
+                <td>{p.notify_handoff ? "Sim" : "Não"}</td>
+                <td><input type="checkbox" checked={p.can_price} disabled={Number(p.chat_id) === ELISIO} onChange={() => setPricer(p)} aria-label={`Autorizar ${p.name ?? ""} a dar preço`} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
 
       <section className="rh-panel">

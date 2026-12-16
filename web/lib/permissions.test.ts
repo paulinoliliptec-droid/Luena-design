@@ -38,6 +38,7 @@ const MAP: Record<string, Guard> = {
   "equipa": "admin",
   "equipa/acesso": "link-de-acesso",
   "escaladas": "admin",
+  "orcamentos": "admin",
   "materiais": "admin",
   "observabilidade": "admin",
   "ops/acao": "link-de-acao",
