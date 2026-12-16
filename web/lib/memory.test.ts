@@ -99,3 +99,16 @@ test("memória: só números de teste até MEMORIA_CLIENTE=live", () => {
   assert.equal(memoryAllowed("+244939398301", env), false);
   assert.equal(memoryAllowed("+244939398301", { ...env, MEMORIA_CLIENTE: "live" }), true);
 });
+
+test("memória: orçamento aprovado pela equipa aparece e expira", () => {
+  const quote = { id: 3, status: "oficial", product: "Abadás", quantity: 50, total_kz: 250000, deadline_text: "25/12", valid_until: "2026-12-23" };
+  const m = buildMemory({ ...base, quote, today: "2026-12-20" });
+  assert.equal(m.encontrado, true);
+  if (!m.encontrado) return;
+  assert.equal(m.orcamento?.valor_total, "250.000 Kz");
+  assert.equal(m.orcamento?.estado, "oficial");
+  assert.equal(m.orcamento?.valido_ate, "23/12/2026");
+  assert.match(m.resumo, /Orçamento aprovado pela equipa \(n\.º 3\)/);
+  assert.deepEqual(buildMemory({ ...base, quote, today: "2026-12-24" }), { encontrado: false });
+  assert.deepEqual(buildMemory({ ...base, quote: { ...quote, status: "aceite" }, today: "2026-12-20" }), { encontrado: false });
+});

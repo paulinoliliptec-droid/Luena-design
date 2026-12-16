@@ -86,3 +86,14 @@ test("cada destinatário recebe só os tipos de aviso escolhidos", () => {
   assert.equal(wantsAlert(funcionario, "handoff"), false);
   assert.equal(wantsAlert(funcionario, "conversation"), false);
 });
+
+test("escalada automática: só quando o agente prometeu seguimento e não há escalada", async () => {
+  const { needsAutoEscalation } = await import("./conversations.ts");
+  const base = { needs_human: true, customer_phone: "+244923000000", channel: "whatsapp", summary: "Cliente quer 50 uniformes de futebol 11." } as any;
+  assert.equal(needsAutoEscalation(base, false), true);
+  assert.equal(needsAutoEscalation(base, true), false);
+  assert.equal(needsAutoEscalation({ ...base, needs_human: false }, false), false);
+  assert.equal(needsAutoEscalation({ ...base, customer_phone: null }, false), false);
+  assert.equal(needsAutoEscalation({ ...base, channel: "email" }, false), false);
+  assert.equal(needsAutoEscalation({ ...base, summary: "O utilizador enviou um código do Instagram." }, false), false);
+});

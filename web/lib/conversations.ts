@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alertKind, formatAlert, notifyRecipients, shouldNotify } from "./telegram.ts";
 import { isStopRequest, recordOptOut } from "./customer-notify.ts";
+import { isNoise } from "./memory.ts";
 
 const TOLERANCE_SECS = 30 * 60; // igual ao SDK oficial
 
@@ -127,6 +128,16 @@ export function emailCustomerText(message: string): string {
   return m ? m[1].trim() : message;
 }
 
+/**
+ * O agente prometeu seguimento humano (precisa_humano) mas não abriu escalada: abre-se uma automaticamente,
+ * para nenhum lead ficar esquecido. Só WhatsApp, com número, sem ruído e sem escalada aberta desse número.
+ */
+export function needsAutoEscalation(c: Pick<MappedConversation, "needs_human" | "customer_phone" | "channel" | "summary">, hasOpen: boolean): boolean {
+  if (!c.needs_human || !c.customer_phone || hasOpen) return false;
+  if (c.channel !== "whatsapp") return false;
+  return !isNoise(c.summary ?? "");
+}
+
 // Grava (idempotente) a conversa, liga/cria o cliente, regista actividade e cria negócio se o pedido foi confirmado.
 export async function ingestConversation(supa: SupabaseClient, d: any): Promise<"ok" | "ignored"> {
   const c = mapConversation(d);
@@ -173,6 +184,28 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
   // Aviso ao administrador (uma só vez por conversa).
   // Só conversas recentes (evita uma avalanche de avisos na primeira sincronização).
   const recent = !c.started_at || Date.now() - new Date(c.started_at).getTime() < 24 * 3600_000;
+
+  // Seguimento garantido: escalada automática (com «Eu trato» e relato) em vez do simples alerta de conversa.
+  if (!existing && recent && c.needs_human && c.customer_phone) {
+    try {
+      const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const [{ data: open }, { data: same }] = await Promise.all([
+        supa.from("escalations").select("id").eq("customer_ref", c.customer_phone).neq("status", "resolvida").gte("created_at", since).limit(1),
+        supa.from("escalations").select("id").eq("el_conversation_id", c.el_conversation_id).limit(1),
+      ]);
+      if (needsAutoEscalation(c, !!open?.length || !!same?.length)) {
+        const { registerEscalation } = await import("./escalations.ts");
+        const question = [c.handoff_reason ? `Seguimento prometido pelo agente: ${c.handoff_reason}.` : "Seguimento prometido pelo agente.",
+          c.product ? `Produto: ${c.product}${c.quantity ? ` (${c.quantity} un.)` : ""}.` : null, c.deadline ? `Prazo: ${c.deadline}.` : null,
+          c.summary ? `Resumo: ${c.summary}` : null].filter(Boolean).join(" ").slice(0, 1500);
+        const r = await registerEscalation(supa, { conversationId: c.el_conversation_id, callerId: c.customer_phone, customerName: c.customer_name, question, reason: "outro", urgency: "normal", department: null });
+        if (!r.duplicate) await supa.from("agent_conversations").update({ notified_at: new Date().toISOString() }).eq("id", convId).is("notified_at", null);
+      }
+    } catch (e) {
+      console.error("escalada automática:", e instanceof Error ? e.message : e);
+    }
+  }
+
   if (recent && shouldNotify(c)) {
     const { data: n } = await supa.from("agent_conversations").select("notified_at").eq("id", convId).single();
     if (n && !n.notified_at) {

@@ -6,6 +6,8 @@ import { parseEscCallback, updateEscalation } from "@/lib/escalations";
 import { afterProofValidated, decideProvisional, parseFee, parseOrderCallback, setDeliveryFee, setOrderStatus } from "@/lib/orders";
 import { kzFmt } from "@/lib/payments";
 import { actOnTask, parseTaskCallback, tgMayAct } from "@/lib/production";
+import { handleProofForward, handleQuoteCallback, handleReportMessage } from "@/lib/quote-flow";
+import { parseQuoteCallback } from "@/lib/quotes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,6 +52,18 @@ async function handle(req: Request) {
     }
   }
 
+  // Relato da chamada (voz/texto em resposta à escalada ou a uma pergunta do orçamento) e comprovativo reencaminhado.
+  if (u?.message?.chat?.type === "private" && u.message.reply_to_message) {
+    try {
+      if (await handleProofForward(supa, u.message, `${origin}/equipa/painel`)) return new Response("ok");
+      if (await handleReportMessage(supa, u.message)) return new Response("ok");
+    } catch (e) {
+      console.error("relato/telegram:", e instanceof Error ? e.message : e);
+      await tgCall("sendMessage", { chat_id: u.message.chat.id, text: "Houve um erro a registar. Tente outra vez daqui a pouco." });
+      return new Response("ok");
+    }
+  }
+
   // Pedido de acesso: quem escreve ao bot fica pendente até o admin autorizar no portal.
   const chat = u?.message?.chat;
   if (chat && chat.type === "private" && typeof chat.id === "number") {
@@ -78,6 +92,14 @@ async function handle(req: Request) {
       if (!who || who.status !== "approved" || !who.notify_handoff) { await answer("Sem permissão."); return new Response("ok"); }
       const r = await updateEscalation(supa, escAction.id, escAction.action, `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`);
       await answer(r.ok ? (escAction.action === "take" ? "Ficou consigo. Ligue ao cliente." : "Marcado como resolvido.") : r.reason);
+      return new Response("ok");
+    }
+
+    // Botões dos orçamentos (relato da chamada, aprovação do preço).
+    const quoAction = parseQuoteCallback(cq.data);
+    if (quoAction && typeof from?.id === "number") {
+      try { await answer(await handleQuoteCallback(supa, cq, quoAction)); }
+      catch (e) { console.error("orçamento/telegram:", e instanceof Error ? e.message : e); await answer("Erro. Tente outra vez."); }
       return new Response("ok");
     }
 

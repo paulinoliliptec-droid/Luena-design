@@ -48,6 +48,11 @@ const keyboard = (id: number) => ({
   inline_keyboard: [[{ text: "📞 Eu trato / vou ligar", callback_data: `esc:take:${id}` }, { text: "✅ Resolvido", callback_data: `esc:done:${id}` }]],
 });
 
+/** Depois de «Eu trato»: relatar por perguntas (ou responder com voz/texto) e, sem orçamento, «Resolvido». */
+export const takenKeyboard = (id: number) => ({
+  inline_keyboard: [[{ text: "📝 Responder por perguntas", callback_data: `quo:ask:${id}` }], [{ text: "✅ Resolvido (sem orçamento)", callback_data: `esc:done:${id}` }]],
+});
+
 /** Envia o modelo WhatsApp aprovado ao consultor (só se o modelo estiver configurado). */
 async function sendWhatsAppTemplate(to: string, params: { consultor: string; cliente: string; telefone: string; assunto: string }):
   Promise<{ ok: boolean; conversation_id?: string; error?: string }> {
@@ -193,11 +198,13 @@ export async function updateEscalation(supa: SupabaseClient, id: number, action:
     return { ok: false, reason: cur ? (cur.status === "resolvida" ? "Já está resolvida." : `Já está com ${cur.taken_by ?? "outra pessoa"}.`) : "Não encontrada." };
   }
   const e = data as Escalation;
-  const label = action === "take" ? `📞 <b>${esc(actor)}</b> vai tratar deste cliente (#${id}).` : `✅ Escalada #${id} resolvida por <b>${esc(actor)}</b>.`;
+  const label = action === "take"
+    ? `📞 <b>${esc(actor)}</b> vai tratar deste cliente (Escalada #${id}).\n🎤 Depois da chamada, <b>responda a esta mensagem</b> com uma nota de voz ou texto (resultado, produto, quantidade, preço total, prazo), ou carregue em «Responder por perguntas».`
+    : `✅ Escalada #${id} resolvida por <b>${esc(actor)}</b>.${note ? `\n${esc(note.slice(0, 500))}` : ""}`;
   await Promise.all((e.notifications.telegram ?? []).map(async (m) => {
     await tgCall("editMessageReplyMarkup", {
       chat_id: m.chat_id, message_id: m.message_id,
-      reply_markup: action === "take" ? { inline_keyboard: [[{ text: "✅ Resolvido", callback_data: `esc:done:${id}` }]] } : { inline_keyboard: [] },
+      reply_markup: action === "take" ? takenKeyboard(id) : { inline_keyboard: [] },
     });
     await tgCall("sendMessage", { chat_id: m.chat_id, text: label, parse_mode: "HTML", reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   }));

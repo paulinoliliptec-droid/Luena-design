@@ -209,6 +209,10 @@ export type ProofInput = {
   amount: number | null; reference: string | null; bank: string | null; paidOn: string | null;
   orderSummary: string | null; department: string | null; destIban: string | null; destName: string | null;
   deliveryMethod?: "levantamento" | "domicilio" | null; deliveryAddress?: string | null;
+  /** Ficheiro já descarregado (comprovativo reencaminhado no Telegram por um consultor): não vai à ElevenLabs. */
+  preloaded?: { id: string; bytes: ArrayBuffer; mime: string }[];
+  /** Nota interna (ex.: «reencaminhado por X no Telegram»). */
+  note?: string | null;
 };
 
 /** Regista o comprovativo, guarda o ficheiro e avisa quem valida pagamentos. Idempotente por conversa+ficheiros. */
@@ -238,7 +242,8 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
   // Guarda os ficheiros no Storage privado (o mais recente é o que vai para o Telegram).
   const stored: { path: string; bytes: ArrayBuffer; mime: string }[] = [];
   for (const f of files) {
-    const got = await downloadFile(input.conversationId, f);
+    const pre = input.preloaded?.find((p) => p.id === f);
+    const got = pre && ALLOWED_MIME[pre.mime] ? { bytes: pre.bytes, mime: pre.mime } : pre ? null : await downloadFile(input.conversationId, f);
     if (!got) continue;
     const path = `${proof.id}/${f.replace(/[^\w.-]/g, "_")}.${ALLOWED_MIME[got.mime]}`;
     const up = await supa.storage.from("comprovativos").upload(path, got.bytes, { contentType: got.mime, upsert: true });
@@ -246,7 +251,7 @@ export async function registerProof(supa: SupabaseClient, input: ProofInput, por
   }
   if (stored.length) await supa.from("payment_proofs").update({ storage_paths: stored.map((s) => s.path) }).eq("id", proof.id);
   if (customerId) {
-    await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Comprovativo #${proof.id} recebido no WhatsApp (${kzFmt(input.amount)}). A aguardar validação.` });
+    await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Comprovativo #${proof.id} recebido ${input.note ? `(${input.note})` : "no WhatsApp"} (${kzFmt(input.amount)}). A aguardar validação.` });
   }
 
   // Avisa quem valida pagamentos, com o ficheiro e os botões.
