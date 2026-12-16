@@ -7,6 +7,7 @@ import { afterProofValidated, decideProvisional, parseFee, parseOrderCallback, s
 import { kzFmt } from "@/lib/payments";
 import { actOnTask, parseTaskCallback, tgMayAct } from "@/lib/production";
 import { handleProofForward, handleQuoteCallback, handleReportMessage } from "@/lib/quote-flow";
+import { handleLooseMessage, handlePickCallback } from "@/lib/post-call-flow";
 import { parseQuoteCallback } from "@/lib/quotes";
 
 export const runtime = "nodejs";
@@ -64,6 +65,15 @@ async function handle(req: Request) {
     }
   }
 
+  // Consultor mandou voz/texto/foto sem «responder»: o bot pergunta de que cliente é.
+  if (u?.message?.chat?.type === "private" && !u.message.reply_to_message) {
+    try {
+      if (await handleLooseMessage(supa, u.message)) return new Response("ok");
+    } catch (e) {
+      console.error("mensagem solta/telegram:", e instanceof Error ? e.message : e);
+    }
+  }
+
   // Pedido de acesso: quem escreve ao bot fica pendente até o admin autorizar no portal.
   const chat = u?.message?.chat;
   if (chat && chat.type === "private" && typeof chat.id === "number") {
@@ -90,8 +100,22 @@ async function handle(req: Request) {
     if (escAction && typeof from?.id === "number") {
       const { data: who } = await supa.from("telegram_recipients").select("name, status, notify_handoff").eq("chat_id", from.id).maybeSingle();
       if (!who || who.status !== "approved" || !who.notify_handoff) { await answer("Sem permissão."); return new Response("ok"); }
+      if (escAction.action === "wait") {
+        await supa.from("escalations").update({ reminded_at: new Date().toISOString() }).eq("id", escAction.id).eq("status", "em_contacto");
+        if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+        await answer("Ok, lembro daqui a 3 horas.");
+        return new Response("ok");
+      }
       const r = await updateEscalation(supa, escAction.id, escAction.action, `${who.name ?? from.first_name ?? "Telegram"} (Telegram)`);
+      if (r.ok && escAction.action === "take") await supa.from("escalations").update({ taken_chat: from.id }).eq("id", escAction.id);
       await answer(r.ok ? (escAction.action === "take" ? "Ficou consigo. Ligue ao cliente." : "Marcado como resolvido.") : r.reason);
+      return new Response("ok");
+    }
+
+    // Escolha do cliente para um relato/comprovativo enviado sem «responder».
+    if (typeof cq.data === "string" && cq.data.startsWith("pick:") && typeof from?.id === "number") {
+      try { await answer((await handlePickCallback(supa, cq, `${origin}/equipa/painel`)) ?? "Ok."); }
+      catch (e) { console.error("escolha/telegram:", e instanceof Error ? e.message : e); await answer("Erro. Tente outra vez."); }
       return new Response("ok");
     }
 

@@ -4,11 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { registerProof, tgCall } from "./payments.ts";
 import { staffChatsFor } from "./customer-notify.ts";
 import { structureReport, parseKzSpoken } from "./quote-parse.ts";
-import { applyLost, applyOfficial } from "./quote-apply.ts";
+import { acceptQuoteRecord, applyLost, applyOfficial } from "./quote-apply.ts";
 import { luandaDate } from "./production.ts";
 import {
   ELISIO_CHAT, HIGH_VALUE_KZ, approvalAudience, approvalKeyboard, confirmKeyboard, missingFields, nextQuestion, officialDecision,
-  proofReplyTarget, quoteSummary, replyTarget, reportGate, type Quote, type QuoteField,
+  acceptDecision, proofReplyTarget, quoteSummary, replyTarget, reportGate, type Quote, type QuoteField,
 } from "./quotes.ts";
 
 type Who = { chat_id: number; name: string | null; status: string; notify_handoff: boolean; can_price: boolean };
@@ -206,6 +206,11 @@ export async function handleQuoteCallback(supa: SupabaseClient, cq: any, p: { ac
     return "Envie a correcção.";
   }
   if (p.action === "ok") return confirmQuote(supa, q, w, cq);
+  if (p.action === "pwt") {
+    await supa.from("quotes").update({ pay_reminded_at: new Date().toISOString() }).eq("id", q.id);
+    if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    return "Ok, volto a perguntar daqui a 2 dias.";
+  }
   if (p.action === "apr") return approveQuote(supa, q.id, w);
   if (p.action === "adj") {
     if (!w.can_price) return "Só quem está autorizado a dar preço pode ajustar.";
@@ -292,7 +297,17 @@ export async function handleProofForward(supa: SupabaseClient, m: any, portalUrl
     if (o) { code = o.code; const { data } = await supa.from("quotes").select("*").eq("order_id", o.id).maybeSingle(); q = (data as Quote) ?? null; }
   }
   if (!q || !q.customer_ref) { await send(chat, "Não encontrei o orçamento/encomenda desta mensagem."); return true; }
-  if (q.status !== "aceite" || !q.order_id) { await send(chat, `O Orçamento #${q.id} ainda não foi aceite pelo cliente (estado «${q.status}»). Peça ao cliente para aceitar a proposta no WhatsApp, ou registe o comprovativo no portal.`); return true; }
+  if (q.status !== "aceite" || !q.order_id) {
+    // Quem pagou aceitou: o comprovativo de um orçamento oficial ainda válido cria a encomenda e segue para validação.
+    const d = acceptDecision(q, luandaDate());
+    if (d === "expirado") { await send(chat, `O Orçamento #${q.id} expirou a ${q.valid_until ?? "—"}. Fale com quem aprova o preço antes de registar o pagamento.`); return true; }
+    if (d === "criar") {
+      const order = await acceptQuoteRecord(supa, q, new URL(portalUrl).origin, actorName(w), false);
+      if (order) await send(chat, `🤝 Orçamento #${q.id} marcado como aceite (o cliente pagou) → encomenda <b>${order.code}</b>.`);
+      q = await loadQuote(supa, q.id);
+    }
+    if (!q || q.status !== "aceite" || !q.order_id) { await send(chat, `O Orçamento #${q?.id ?? "?"} ainda não tem preço oficial (estado «${q?.status ?? "?"}»). Confirme primeiro o preço, ou registe o comprovativo no portal.`); return true; }
+  }
   const mime = m.document ? String(m.document.mime_type ?? "") : "image/jpeg";
   const bot = process.env.TELEGRAM_BOT_TOKEN;
   let bytes: ArrayBuffer | null = null;

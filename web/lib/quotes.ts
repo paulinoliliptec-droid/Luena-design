@@ -112,10 +112,10 @@ export function quoteSummary(q: Partial<Quote> & { id: number }): string {
   ].filter(Boolean).join("\n");
 }
 
-export type QuoteAction = "ok" | "fix" | "ask" | "apr" | "adj" | "res" | "skip";
+export type QuoteAction = "ok" | "fix" | "ask" | "apr" | "adj" | "res" | "skip" | "pwt";
 export function parseQuoteCallback(data: unknown): { action: QuoteAction; id: number; value?: string } | null {
   if (typeof data !== "string") return null;
-  const m = /^quo:(ok|fix|ask|apr|adj|res|skip):(\d{1,12})(?::([a-z_]{1,20}))?$/.exec(data);
+  const m = /^quo:(ok|fix|ask|apr|adj|res|skip|pwt):(\d{1,12})(?::([a-z_]{1,20}))?$/.exec(data);
   if (!m) return null;
   return m[3] ? { action: m[1] as QuoteAction, id: Number(m[2]), value: m[3] } : { action: m[1] as QuoteAction, id: Number(m[2]) };
 }

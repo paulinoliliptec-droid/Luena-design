@@ -1,6 +1,7 @@
 // Efeitos de um orçamento: oficial (CRM, escalada, proposta ao cliente), perdido, aceite pelo cliente (encomenda).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { kzFmt, tgCall } from "./payments.ts";
+import { forwardText } from "./post-call.ts";
 import { updateEscalation } from "./escalations.ts";
 import { isTestCustomer, staffChatsFor } from "./customer-notify.ts";
 import { sendTemplate, waUserId, type WaResult } from "./whatsapp.ts";
@@ -58,6 +59,11 @@ export async function applyOfficial(supa: SupabaseClient, q: Quote, actor: strin
     ? "ℹ️ Proposta automática ainda desligada (modelo à espera da Meta): o agente usa este preço quando o cliente voltar a escrever."
     : `⚠️ Proposta não enviada: ${esc(wa.skipped ?? wa.error ?? "erro")}.`;
   await tellReporter(fresh, `✅ <b>Orçamento #${q.id} oficial</b> (${esc(actor)}).\n${esc(note)}\n${waLine}`);
+  if (!wa.ok && fresh.reported_chat) {
+    // Sem proposta automática: mensagem pronta para o consultor reencaminhar; o cliente aceita com um toque.
+    await tellReporter(fresh, "📤 <b>Reencaminhe a mensagem seguinte ao cliente</b> (toque nela → Reencaminhar, ou copie e cole no WhatsApp). Com um toque no link, o cliente aceita e o agente trata do pagamento.");
+    await tgCall("sendMessage", { chat_id: fresh.reported_chat, text: forwardText(fresh), disable_web_page_preview: true });
+  }
   return fresh;
 }
 
@@ -127,6 +133,16 @@ export async function respondQuote(supa: SupabaseClient, phone: string, accept: 
   }
   if (decision !== "criar") return { ok: false, estado: "indisponivel", message: "O preço ainda não foi aprovado pela equipa. Diz que o consultor confirma em breve." };
 
+  const order = await acceptQuoteRecord(supa, q, origin, "agente", true);
+  if (!order) return respondQuote(supa, phone, true, motivo, origin);
+  return { ok: true, estado: "aceite", codigo: order.code, valor: kzFmt(q.total_kz), message: "Encomenda registada. Dá os dados de pagamento (BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149), o código e pede o comprovativo aqui no WhatsApp." };
+}
+
+/**
+ * Aceite do orçamento → encomenda a aguardar pagamento. Usado pelo agente (cliente disse «aceito») e pelo consultor
+ * (reencaminhou o comprovativo: quem pagou aceitou). null = outro aceite chegou primeiro.
+ */
+export async function acceptQuoteRecord(supa: SupabaseClient, q: Quote, origin: string, actor: string, tellConsultant: boolean): Promise<{ id: number; code: string } | null> {
   const customerId = await customerIdFor(supa, q);
   const summary = [q.product, q.quantity ? `${q.quantity} un.` : null, q.deadline_text ? `prazo: ${q.deadline_text}` : null, `Orçamento #${q.id}`].filter(Boolean).join(" · ");
   let order: { id: number; code: string } | null = null;
@@ -143,18 +159,18 @@ export async function respondQuote(supa: SupabaseClient, phone: string, accept: 
     .eq("id", q.id).is("order_id", null).select("id").maybeSingle();
   if (!won) {
     await supa.from("orders").update({ status: "cancelada", cancel_reason: "Duplicado do aceite do orçamento" }).eq("id", order.id);
-    return respondQuote(supa, phone, true, motivo, origin);
+    return null;
   }
-  await supa.from("order_events").insert({ order_id: order.id, status: "aguarda_pagamento", actor: "agente", note: `Aceite do Orçamento #${q.id}` });
+  await supa.from("order_events").insert({ order_id: order.id, status: "aguarda_pagamento", actor: actor.slice(0, 120), note: `Aceite do Orçamento #${q.id}` });
   await upsertDeal(supa, q, customerId, "ganho");
   if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Cliente aceitou o Orçamento #${q.id} → encomenda ${order.code} (a aguardar pagamento).` });
-  await supa.from("audit_logs").insert({ actor: "agente", action: "quote.accepted", target: `quote:${q.id}`, details: { order: order.code, total_kz: q.total_kz } });
-  const chats = staffChatsFor(q.customer_ref, q.reported_chat ? [q.reported_chat] : []);
+  await supa.from("audit_logs").insert({ actor: actor.slice(0, 120), action: "quote.accepted", target: `quote:${q.id}`, details: { order: order.code, total_kz: q.total_kz } });
+  const chats = tellConsultant ? staffChatsFor(q.customer_ref, q.reported_chat ? [q.reported_chat] : []) : [];
   for (const chat of chats) {
     await tgCall("sendMessage", { chat_id: chat, parse_mode: "HTML", disable_web_page_preview: true,
       text: `🎉 O cliente aceitou o Orçamento #${q.id} → ${order.code} (${kzFmt(q.total_kz)}), a aguardar pagamento.\nO agente pediu o comprovativo no WhatsApp. Se o comprovativo lhe chegar a si, <b>reencaminhe-o aqui em resposta a esta mensagem</b> (foto ou PDF).\n${trackingUrl(origin, order.code)}` });
   }
-  return { ok: true, estado: "aceite", codigo: order.code, valor: kzFmt(q.total_kz), message: "Encomenda registada. Dá os dados de pagamento (BAI, titular Luena Design, coordenada 0040 0000 6111 5727 10149), o código e pede o comprovativo aqui no WhatsApp." };
+  return order;
 }
 
 /** Orçamentos que passaram da validade (sem avisar o cliente). */

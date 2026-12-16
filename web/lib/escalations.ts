@@ -26,10 +26,10 @@ export type Escalation = {
   notifications: { telegram?: { chat_id: number; message_id: number }[]; whatsapp?: unknown[] }; created_at: string;
 };
 
-export function parseEscCallback(data: unknown): { action: "take" | "done"; id: number } | null {
+export function parseEscCallback(data: unknown): { action: "take" | "done" | "wait"; id: number } | null {
   if (typeof data !== "string") return null;
-  const m = /^esc:(take|done):(\d{1,12})$/.exec(data);
-  return m ? { action: m[1] as "take" | "done", id: Number(m[2]) } : null;
+  const m = /^esc:(take|done|wait):(\d{1,12})$/.exec(data);
+  return m ? { action: m[1] as "take" | "done" | "wait", id: Number(m[2]) } : null;
 }
 
 export function escalationText(e: Pick<Escalation, "id" | "customer_name" | "customer_ref" | "question" | "reason" | "urgency" | "department">): string {
@@ -266,7 +266,8 @@ export async function sendWarmLeads(supa: SupabaseClient): Promise<{ sent: numbe
   const { data } = await supa.from("escalations").select("id, customer_name, customer_ref, question, temperature_reason, created_at")
     .eq("temperature", "morno").eq("status", "aberta").gte("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString()).order("created_at", { ascending: false });
   const rows = ((data ?? []) as WarmRow[]).filter((r) => !isTestCustomer(r.customer_ref)); // testes nunca vão à equipa
-  const text = warmLeadsText(rows);
+  const { pendingReportsSection } = await import("./post-call-flow.ts");
+  const text = [warmLeadsText(rows), await pendingReportsSection(supa)].filter(Boolean).join("\n\n");
   if (!text) return { sent: 0, count: 0 };
   const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
   let sent = 0;

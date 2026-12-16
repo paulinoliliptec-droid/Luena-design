@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { ingestConversation } from "@/lib/conversations";
 import { expireQuotes } from "@/lib/quote-apply";
+import { sendPostCallReminders } from "@/lib/post-call-flow";
 import { refreshRecipientsFromUpdates } from "@/lib/telegram";
 import { flushOutbox } from "@/lib/tg-outbox";
 import { flushOpsQueue } from "@/lib/ops-channel";
@@ -32,6 +33,7 @@ async function handle(req: Request) {
   await flushOutbox(supa).catch((e) => console.error("outbox:", e instanceof Error ? e.message : e));
   await flushOpsQueue(supa).catch((e) => console.error("ops whatsapp fila:", e instanceof Error ? e.message : e));
   await expireQuotes(supa).catch((e) => console.error("orçamentos expirados:", e instanceof Error ? e.message : e));
+  await sendPostCallReminders(supa).catch((e) => console.error("lembretes pós-chamada:", e instanceof Error ? e.message : e));
   // Estado dos avisos ao cliente (entregue/lido/respondido/falhado).
   const notifyStates = await refreshNotifyStates(supa, el).catch((e) => { console.error("estados avisos:", e instanceof Error ? e.message : e); return 0; });
   const headers = { "xi-api-key": el };
