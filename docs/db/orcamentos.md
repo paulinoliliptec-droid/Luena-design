@@ -13,3 +13,9 @@ oficial (autorizado; ≥ 1.000.000 Kz só o Elísio) ou «Preço por aprovar» (
 → proposta ao cliente (WHATSAPP_QUOTE_NOTIFY + WHATSAPP_TEMPLATE_PROPOSTA, desligado até a Meta aprovar `luena_proposta_orcamento`)
 → «Aceitar» (ferramenta responder_orcamento) → encomenda `aguarda_pagamento` → comprovativo ao agente, ou reencaminhado pelo consultor ao bot.
 Escalada automática: conversas novas com precisa_humano sem escalada aberta do número (7 dias).
+
+# Leads quentes — 16/12/2026
+Migração `escalations_temperatura`: `escalations.temperature` (quente/morno/frio; null = antigo, tratado como quente),
+`temperature_reason`, `alerted_at`. Cron `luena-leads-mornos` (`0 7 * * 1-6` UTC = 8h Luanda) →
+`private.luena_report('leads')` → lista dos mornos por atender. Limite de valor: env `LEAD_HOT_KZ` (omissão 100.000).
+Quente: alerta normal 🔥. Morno: alerta Telegram sem som, sem WhatsApp, abaixo dos quentes. Frio: sem alerta.

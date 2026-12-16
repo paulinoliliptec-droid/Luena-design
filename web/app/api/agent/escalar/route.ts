@@ -4,6 +4,7 @@ import { DEPT_LABEL } from "@/lib/payments";
 import { REASONS, registerEscalation } from "@/lib/escalations";
 
 import { agentHoursNote } from "@/lib/off-hours";
+import { leadSignalsFromTool } from "@/lib/leads";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -39,13 +40,19 @@ export async function POST(req: Request) {
       reason: reason && REASONS[reason] ? reason : "outro",
       urgency: b.urgencia === "urgente" ? "urgente" : "normal",
       department: dept && DEPT_LABEL[dept] ? dept : null,
+      signals: leadSignalsFromTool(b),
     });
+    const ask = r.missing.length ? `Antes, pergunta ao cliente ${r.missing.map((m) => (m === "quantidade" ? "quantas peças quer" : "para quando precisa")).join(" e ")}; quando responder, chama escalar_consultor outra vez com esses dados.` : "";
+    const message = r.temperature === "quente"
+      ? (r.duplicate ? "Este caso já foi passado a um consultor, que vai entrar em contacto em breve."
+        : "Caso passado a um consultor da Luena Design. Diz ao cliente que um consultor vai ligar-lhe ou responder por este número em breve, e pergunta se prefere ser contactado por chamada ou por mensagem.")
+      : r.temperature === "morno"
+        ? `Pedido passado à equipa. ${ask} Diz ao cliente que um consultor vai entrar em contacto por este número; não prometas que é imediato.`
+        : `Pedido registado. Responde com simpatia, ajuda no que puderes e diz que a equipa vê o pedido e responde por este número no dia útil seguinte. Não prometas chamada. ${ask}`.trim();
     return Response.json({
       ok: true,
       aviso_horario: await agentHoursNote(supa),
-      message: r.duplicate
-        ? "Este caso já foi passado a um consultor, que vai entrar em contacto em breve."
-        : "Caso passado a um consultor da Luena Design. Diz ao cliente que um consultor vai ligar-lhe ou responder por este número em breve, e pergunta se prefere ser contactado por chamada ou por mensagem.",
+      message,
     });
   } catch (e) {
     console.error("escalar:", e instanceof Error ? e.message : e);

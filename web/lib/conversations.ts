@@ -198,7 +198,8 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
         const question = [c.handoff_reason ? `Seguimento prometido pelo agente: ${c.handoff_reason}.` : "Seguimento prometido pelo agente.",
           c.product ? `Produto: ${c.product}${c.quantity ? ` (${c.quantity} un.)` : ""}.` : null, c.deadline ? `Prazo: ${c.deadline}.` : null,
           c.summary ? `Resumo: ${c.summary}` : null].filter(Boolean).join(" ").slice(0, 1500);
-        const r = await registerEscalation(supa, { conversationId: c.el_conversation_id, callerId: c.customer_phone, customerName: c.customer_name, question, reason: "outro", urgency: "normal", department: null });
+        const r = await registerEscalation(supa, { conversationId: c.el_conversation_id, callerId: c.customer_phone, customerName: c.customer_name, question, reason: "outro", urgency: "normal", department: null,
+          signals: { quantity: c.quantity, deadline: c.deadline, valueKz: c.estimated_value_kz, orderConfirmed: c.order_confirmed } });
         if (!r.duplicate) await supa.from("agent_conversations").update({ notified_at: new Date().toISOString() }).eq("id", convId).is("notified_at", null);
       }
     } catch (e) {
@@ -210,7 +211,13 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
     const { data: n } = await supa.from("agent_conversations").select("notified_at").eq("id", convId).single();
     if (n && !n.notified_at) {
       const portal = `${process.env.PUBLIC_SITE_URL ?? "https://luena-design.vercel.app"}/equipa/painel`;
-      if (await notifyRecipients(supa, alertKind(c), formatAlert(c, portal), c.customer_phone)) {
+      let kind = alertKind(c);
+      if (kind === "handoff") {
+        // A escalada já avisou (quente/morno) ou é fria: o alerta genérico não volta a ir aos consultores.
+        const { data: esc } = await supa.from("escalations").select("temperature").eq("el_conversation_id", c.el_conversation_id).order("id", { ascending: false }).limit(1).maybeSingle();
+        if (esc?.temperature) kind = "conversation";
+      }
+      if (await notifyRecipients(supa, kind, formatAlert(c, portal), c.customer_phone)) {
         await supa.from("agent_conversations").update({ notified_at: new Date().toISOString() }).eq("id", convId).is("notified_at", null);
       }
     }

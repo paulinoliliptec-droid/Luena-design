@@ -2,9 +2,10 @@
 // (Telegram com botão «Eu trato» e WhatsApp por modelo aprovado pela Meta) para ligarem ao cliente.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEPT_LABEL, isOwnNumber, phoneFromCaller, resolveCustomerPhone, tgCall } from "./payments.ts";
-import { staffChatsFor } from "./customer-notify.ts";
+import { isTestCustomer, staffChatsFor } from "./customer-notify.ts";
 import { deliver, plainText, routeStaff } from "./ops-channel.ts";
 import { AGENT_VAR_DEFAULTS } from "./whatsapp.ts";
+import { classifyLead, warmLeadsText, type LeadSignals, type Temperature, type WarmRow } from "./leads.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -102,13 +103,34 @@ export function highValueChats(value: unknown): number[] {
 export type EscalationInput = {
   conversationId: string | null; callerId: string | null; customerName: string | null;
   question: string; reason: string | null; urgency: string | null; department: string | null;
+  /** Sinais do lead. Sem sinais a escalada é tratada como quente (comportamento antigo). */
+  signals?: LeadSignals;
 };
+export type EscalationResult = { id: number; telegram: number; whatsapp: number; duplicate: boolean; temperature: Temperature; missing: string[] };
 
-export async function registerEscalation(supa: SupabaseClient, input: EscalationInput): Promise<{ id: number; telegram: number; whatsapp: number; duplicate: boolean }> {
+export async function registerEscalation(supa: SupabaseClient, input: EscalationInput): Promise<EscalationResult> {
+  const lead = input.signals
+    ? classifyLead({ ...input.signals, reason: input.reason, urgent: input.urgency === "urgente" })
+    : { temperature: "quente" as Temperature, why: "", missing: [] as string[] };
   // Evita repetir a mesma escalada na mesma conversa (o agente pode chamar duas vezes).
+  // Um lead morno/frio que volta com os dados em falta sobe de nível e alerta outra vez (🔥 com som).
   if (input.conversationId) {
-    const { data: open } = await supa.from("escalations").select("id").eq("el_conversation_id", input.conversationId).neq("status", "resolvida").maybeSingle();
-    if (open) return { id: open.id, telegram: 0, whatsapp: 0, duplicate: true };
+    const { data: open } = await supa.from("escalations").select("id, temperature, alerted_at").eq("el_conversation_id", input.conversationId).neq("status", "resolvida").maybeSingle();
+    if (open) {
+      const cold = open.temperature === "morno" || open.temperature === "frio";
+      if (cold && lead.temperature === "quente") {
+        const { data: up } = await supa.from("escalations").update({ temperature: "quente", temperature_reason: lead.why, question: input.question })
+          .eq("id", open.id).eq("temperature", open.temperature).select("*").maybeSingle();
+        if (up) return { ...(await notifyEscalation(supa, up as Escalation, phoneOf(up as Escalation), lead.why)), temperature: "quente", missing: [] };
+      }
+      if (lead.temperature === "morno" && open.temperature === "frio") {
+        const { data: up } = await supa.from("escalations").update({ temperature: "morno", temperature_reason: lead.why, question: input.question })
+          .eq("id", open.id).eq("temperature", "frio").select("*").maybeSingle();
+        if (up) return { ...(await notifyEscalation(supa, up as Escalation, phoneOf(up as Escalation), lead.why, "morno")), temperature: "morno", missing: lead.missing };
+      }
+      const t = (open.temperature ?? "quente") as Temperature;
+      return { id: open.id, telegram: 0, whatsapp: 0, duplicate: true, temperature: t, missing: lead.missing };
+    }
   }
   const phone = await resolveCustomerPhone(input.callerId, input.conversationId);
   let customerId: string | null = null;
@@ -119,12 +141,39 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   const { data: row, error } = await supa.from("escalations").insert({
     el_conversation_id: input.conversationId, customer_ref: phone ?? (isOwnNumber(input.callerId) ? null : input.callerId), customer_name: input.customerName,
     customer_id: customerId, question: input.question, reason: input.reason, urgency: input.urgency, department: input.department,
+    temperature: lead.temperature, temperature_reason: lead.why || null,
   }).select("*").single();
   if (error || !row) throw new Error(`escalations: ${error?.message ?? "sem linha"}`);
   const e = row as Escalation;
-  if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} para consultor: ${input.question.slice(0, 300)}` });
+  if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} (${lead.temperature}) para consultor: ${input.question.slice(0, 300)}` });
+  if (lead.temperature === "frio") return { id: e.id, telegram: 0, whatsapp: 0, duplicate: false, temperature: "frio", missing: lead.missing };
+  if (lead.temperature === "morno") return { ...(await notifyEscalation(supa, e, phone, lead.why, "morno")), temperature: "morno", missing: lead.missing };
+  // Um lead quente substitui pedidos mornos/frios do mesmo número que ninguém pegou ainda.
+  if (e.customer_ref) {
+    await supa.from("escalations").update({ status: "resolvida", resolved_at: new Date().toISOString(), resolution_note: `Substituída pela escalada #${e.id} (lead quente).` })
+      .eq("customer_ref", e.customer_ref).neq("id", e.id).in("temperature", ["morno", "frio"]).eq("status", "aberta");
+  }
+  return { ...(await notifyEscalation(supa, e, phone, lead.why)), temperature: "quente", missing: [] };
+}
 
-  const text = escalationText(e);
+const phoneOf = (e: Escalation) => (e.customer_ref && /^\+\d+$/.test(e.customer_ref) ? e.customer_ref : null);
+
+async function notifyEscalation(supa: SupabaseClient, e: Escalation, phone: string | null, why: string, tier: "quente" | "morno" = "quente"): Promise<Omit<EscalationResult, "temperature" | "missing">> {
+  const prev = e.notifications ?? {};
+  await supa.from("escalations").update({ alerted_at: new Date().toISOString() }).eq("id", e.id);
+  if (tier === "morno") {
+    // Morno: chega ao consultor, mas abaixo do quente — Telegram silencioso, sem WhatsApp, a atender depois dos quentes.
+    const text = `🌤 <b>Lead morno — atender depois dos quentes</b>${why ? `\n${esc(why)}` : ""}\n${escalationText(e)}`;
+    const { data: allRecips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
+    const tg: { chat_id: number; message_id: number }[] = [];
+    for (const chat of staffChatsFor(e.customer_ref, (allRecips ?? []).map((r) => r.chat_id))) {
+      const res = await tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true, disable_notification: true, reply_markup: keyboard(e.id) });
+      if (res?.message_id) tg.push({ chat_id: chat, message_id: res.message_id });
+    }
+    await supa.from("escalations").update({ notifications: { ...prev, telegram: [...(prev.telegram ?? []), ...tg] } }).eq("id", e.id);
+    return { id: e.id, telegram: tg.length, whatsapp: 0, duplicate: false };
+  }
+  const text = (why ? `🔥 <b>Lead quente:</b> ${esc(why)}\n` : "") + escalationText(e);
   if (e.reason === "valor_alto") return notifyHighValue(supa, e, text, phone);
 
   // Telegram: quem recebe avisos de "Consultor" (notify_handoff).
@@ -134,7 +183,7 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
     target: { id: e.id }, summary: plainText(text),
     params: () => [e.customer_name ?? "Cliente", phone ?? e.customer_ref ?? "sem número", e.question.slice(0, 300)],
   })).map((chat_id) => ({ chat_id }));
-  const tg: { chat_id: number; message_id: number }[] = [];
+  const tg: { chat_id: number; message_id: number }[] = [...(prev.telegram ?? [])];
   for (const r of recips ?? []) {
     const res = await tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard(e.id) });
     if (res?.message_id) tg.push({ chat_id: r.chat_id, message_id: res.message_id });
@@ -210,4 +259,20 @@ export async function updateEscalation(supa: SupabaseClient, id: number, action:
   }));
   await supa.from("audit_logs").insert({ actor, action: `escalation.${action}`, target: String(id), details: { note: note ?? null } });
   return { ok: true, e };
+}
+
+/** Lista diária das 8h: leads mornos por atender, para quem recebe escaladas (notify_handoff). */
+export async function sendWarmLeads(supa: SupabaseClient): Promise<{ sent: number; count: number }> {
+  const { data } = await supa.from("escalations").select("id, customer_name, customer_ref, question, temperature_reason, created_at")
+    .eq("temperature", "morno").eq("status", "aberta").gte("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString()).order("created_at", { ascending: false });
+  const rows = ((data ?? []) as WarmRow[]).filter((r) => !isTestCustomer(r.customer_ref)); // testes nunca vão à equipa
+  const text = warmLeadsText(rows);
+  if (!text) return { sent: 0, count: 0 };
+  const { data: recips } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_handoff", true);
+  let sent = 0;
+  for (const r of recips ?? []) {
+    const res = await tgCall("sendMessage", { chat_id: r.chat_id, text, parse_mode: "HTML", disable_web_page_preview: true });
+    if (res?.message_id) sent++;
+  }
+  return { sent, count: rows.length };
 }

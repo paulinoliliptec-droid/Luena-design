@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { serviceClient, staffFromRequest } from "@/lib/staff-auth";
 import { sendReport, buildReport, type Period } from "@/lib/reports";
+import { sendWarmLeads } from "@/lib/escalations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,6 +20,11 @@ function cronAuthorized(req: Request): boolean {
 export async function POST(req: Request) {
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch { /* vazio */ }
+  if (body.periodo === "leads" && cronAuthorized(req)) {
+    const supa = serviceClient();
+    if (!supa) return Response.json({ error: "configuração em falta" }, { status: 503 });
+    return Response.json(await sendWarmLeads(supa));
+  }
   const p = (["dia", "semana", "mes"].includes(String(body.periodo)) ? body.periodo : "dia") as Period;
   if (cronAuthorized(req)) {
     const supa = serviceClient();

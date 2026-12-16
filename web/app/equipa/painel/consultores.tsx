@@ -7,7 +7,7 @@ type Contact = { id: number; name: string; phone: string; department: string | n
 type Esc = {
   id: number; customer_name: string | null; customer_ref: string | null; customer_id: string | null; question: string; reason: string | null;
   urgency: string | null; department: string | null; status: "aberta" | "em_contacto" | "resolvida"; taken_by: string | null;
-  resolution_note: string | null; created_at: string; notifications: { telegram?: unknown[]; whatsapp?: { ok?: boolean; error?: string }[] };
+  resolution_note: string | null; created_at: string; temperature: "quente" | "morno" | "frio" | null; temperature_reason: string | null; notifications: { telegram?: unknown[]; whatsapp?: { ok?: boolean; error?: string }[] };
 };
 const DEPT: Record<string, string> = { administracao: "Administração", operacoes: "Operações", brindes: "Brindes", impressao_estampagem: "Impressão e estampagem", corte_costura: "Corte e costura" };
 const REASON: Record<string, string> = { pergunta_complexa: "Pergunta complexa", reclamacao: "Reclamação", negociacao: "Negociação", pedido_humano: "Pediu uma pessoa", encomenda_existente: "Estado de encomenda", outro: "Outro" };
@@ -25,12 +25,14 @@ const QST: Record<string, { l: string; c: string }> = {
 };
 const kz = (n: number | null) => (n == null ? "—" : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} Kz`);
 const ELISIO = 7390413873;
+const TEMP: Record<string, { i: string; l: string }> = { quente: { i: "🔥", l: "Quente" }, morno: { i: "🌤", l: "Morno" }, frio: { i: "❄️", l: "Frio" } };
 const when = (s: string) => new Date(s).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" });
 
 export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCustomer: (id: string) => void }) {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [escs, setEscs] = useState<Esc[] | null>(null);
   const [filter, setFilter] = useState<"abertas" | "todas">("abertas");
+  const [temp, setTemp] = useState<"todas" | "quente" | "morno" | "frio">("todas");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [note, setNote] = useState<Record<number, string>>({});
   const [quotes, setQuotes] = useState<Quote[]>([]);
@@ -39,7 +41,8 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
   const load = useCallback(async () => {
     const [{ data: c }, { data: e }, { data: q }, { data: p }] = await Promise.all([
       sb.from("escalation_contacts").select("*").order("active", { ascending: false }).order("name"),
-      (filter === "abertas" ? sb.from("escalations").select("*").neq("status", "resolvida") : sb.from("escalations").select("*"))
+      ((q) => (temp === "todas" ? q : temp === "quente" ? q.or("temperature.eq.quente,temperature.is.null") : q.eq("temperature", temp)))(
+        filter === "abertas" ? sb.from("escalations").select("*").neq("status", "resolvida") : sb.from("escalations").select("*"))
         .order("created_at", { ascending: false }).limit(100),
       sb.from("quotes").select("id, escalation_id, customer_name, customer_ref, status, resultado, product, quantity, total_kz, deadline_text, reported_by, approved_by, valid_until, order_id, source, created_at, lost_reason")
         .order("created_at", { ascending: false }).limit(50),
@@ -48,8 +51,9 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
     setQuotes((q as Quote[]) ?? []);
     setPricers((p as Pricer[]) ?? []);
     setContacts((c as Contact[]) ?? []);
-    setEscs((e as Esc[]) ?? []);
-  }, [sb, filter]);
+    const rank = (x: Esc) => (x.temperature === "morno" ? 1 : x.temperature === "frio" ? 2 : 0); // quentes primeiro
+    setEscs(((e as Esc[]) ?? []).slice().sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at)));
+  }, [sb, filter, temp]);
   useEffect(() => { load(); }, [load]);
 
   async function addContact(ev: React.FormEvent<HTMLFormElement>) {
@@ -97,10 +101,15 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
 
       <section className="rh-panel">
         <h2>Pedidos de consultor</h2>
-        <p className="staff-note">Quando o agente não sabe resolver, regista aqui o caso e avisa os consultores no Telegram e no WhatsApp para ligarem ao cliente.</p>
+        <p className="staff-note">🔥 Quentes (quantidade + prazo, desenho aprovado, proforma/pagamento ou valor alto) avisam logo os consultores. 🌤 Mornos também chegam aos consultores, mas abaixo dos quentes (aviso sem som, depois dos quentes na lista e no resumo das 8h). ❄️ Frios ficam só registados.</p>
         <div className="crm-filters esc-filters">
           <button className={filter === "abertas" ? "on" : ""} onClick={() => setFilter("abertas")}>Por resolver</button>
           <button className={filter === "todas" ? "on" : ""} onClick={() => setFilter("todas")}>Todas</button>
+        </div>
+        <div className="crm-filters esc-filters" aria-label="Temperatura do lead">
+          {(["todas", "quente", "morno", "frio"] as const).map((t) => (
+            <button key={t} className={temp === t ? "on" : ""} onClick={() => setTemp(t)}>{t === "todas" ? "Todos os leads" : `${TEMP[t].i} ${TEMP[t].l}s`}</button>
+          ))}
         </div>
         {escs === null ? <p className="staff-note">A carregar…</p> : escs.length === 0 ? <p className="staff-note">Nenhum pedido {filter === "abertas" ? "por resolver" : "ainda"}.</p> : (
           <ul className="esc-list">
@@ -110,7 +119,7 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
               return (
                 <li key={e.id} className={`esc-item ${e.urgency === "urgente" ? "esc-urgent" : ""}`}>
                   <header>
-                    <strong>#{e.id} · {e.customer_name ?? "Cliente"}</strong>
+                    <strong title={e.temperature_reason ?? undefined}>{TEMP[e.temperature ?? "quente"].i} #{e.id} · {e.customer_name ?? "Cliente"}</strong>
                     <span className={`pill ${ST[e.status].c}`}>{ST[e.status].l}</span>
                     {e.urgency === "urgente" && <span className="pill pill-red">Urgente</span>}
                     <small>{when(e.created_at)}{e.reason ? ` · ${REASON[e.reason] ?? e.reason}` : ""}{e.department ? ` · ${DEPT[e.department]}` : ""}</small>
@@ -127,6 +136,7 @@ export function Consultores({ sb, openCustomer }: { sb: SupabaseClient; openCust
                     </>)}
                   </div>
                   <small className="staff-note">
+                    {e.temperature && e.temperature !== "quente" ? `${TEMP[e.temperature].l}${e.temperature === "frio" ? " (sem alerta)" : " (depois dos quentes)"}${e.temperature_reason ? `: ${e.temperature_reason}` : ""}. ` : e.temperature_reason ? `Quente: ${e.temperature_reason}. ` : ""}
                     {e.taken_by ? `Com: ${e.taken_by}. ` : ""}{e.resolution_note ? `Nota: ${e.resolution_note}. ` : ""}
                     Avisos: Telegram {(e.notifications.telegram ?? []).length} · WhatsApp {(e.notifications.whatsapp ?? []).length - waFails}{waFails ? ` (${waFails} por enviar: modelo WhatsApp ainda não aprovado/configurado)` : ""}
                   </small>
