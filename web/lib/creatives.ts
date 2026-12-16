@@ -7,6 +7,7 @@ import { buildPrompt, generateMockup, museConfigured, type Ref } from "./muse.ts
 import { newOrderCode, provisionalText, validationKeyboard, type Order } from "./orders.ts";
 import { priceLine, unitPrice, type Product } from "./catalog.ts";
 import { staffChatsFor } from "./customer-notify.ts";
+import { creativeBelongs } from "./creative-owner.ts";
 import { plainText, routeStaff, type Flag } from "./ops-channel.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -193,11 +194,11 @@ export async function createProvisionalOrder(supa: SupabaseClient, c: Creative, 
   return order;
 }
 
-export async function answerCreative(supa: SupabaseClient, id: number, conversationId: string | null, approved: boolean, notes: string | null, origin: string, quantity: number | null = null):
+export async function answerCreative(supa: SupabaseClient, id: number, conversationId: string | null, approved: boolean, notes: string | null, origin: string, quantity: number | null = null, caller: string | null = null):
   Promise<{ ok: boolean; message: string; imageUrl?: string; orderCode?: string }> {
   const { data } = await supa.from("creative_requests").select("*").eq("id", id).maybeSingle();
   const c = data as Creative | null;
-  if (!c || (c.el_conversation_id && conversationId && c.el_conversation_id !== conversationId)) return { ok: false, message: "Pedido de criativo não encontrado nesta conversa." };
+  if (!c || !creativeBelongs(c, conversationId, caller)) return { ok: false, message: "Pedido de criativo não encontrado nesta conversa." };
 
   if (approved) {
     await supa.from("creative_requests").update({ status: "aprovado", approved_at: new Date().toISOString(), feedback: notes ?? c.feedback }).eq("id", c.id);

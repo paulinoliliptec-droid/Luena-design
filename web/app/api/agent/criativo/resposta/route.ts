@@ -19,6 +19,6 @@ export async function POST(req: Request) {
   const conv = typeof b.conversation_id === "string" ? b.conversation_id : null;
   const qn = Number(typeof b.quantidade === "string" ? b.quantidade.replace(/\D/g, "") : b.quantidade);
   const qty = Number.isSafeInteger(qn) && qn > 0 && qn <= 1_000_000 ? qn : null;
-  const r = await answerCreative(supa, id, conv, b.decisao === "aprovado", notes, new URL(req.url).origin, qty);
+  const r = await answerCreative(supa, id, conv, b.decisao === "aprovado", notes, new URL(req.url).origin, qty, typeof b.caller_id === "string" ? b.caller_id : null);
   return Response.json({ ok: r.ok, message: r.message, imagem_url: r.imageUrl ?? null, encomenda: r.orderCode ?? null });
 }
