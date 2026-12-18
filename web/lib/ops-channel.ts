@@ -34,13 +34,22 @@ export const LINK_TTL_DAYS = 14;
 
 export const opsEnabled = (env: Env = process.env) => (env.WHATSAPP_OPS_ENABLED ?? "").trim().toLowerCase() === "true";
 
-/** Número autorizado a receber? Fora do modo live, só a lista de teste. */
-export function opsAllowed(number: string | null | undefined, env: Env = process.env): boolean {
+/** Número autorizado a receber? Fora do modo live: a lista do ambiente + os números autorizados pelo admin no portal (`extra`). */
+export function opsAllowed(number: string | null | undefined, env: Env = process.env, extra: string[] = []): boolean {
   const d = (number ?? "").replace(/\D/g, "");
   if (d.length < 8) return false;
   if ((env.WHATSAPP_OPS_LIVE ?? "").trim().toLowerCase() === "true") return true;
-  const list = (env.WHATSAPP_OPS_ALLOWED_NUMBERS ?? DEFAULT_ALLOWED).split(/[,;\s]+/).map((s) => s.replace(/\D/g, "")).filter(Boolean);
+  const list = (env.WHATSAPP_OPS_ALLOWED_NUMBERS ?? DEFAULT_ALLOWED).split(/[,;\s]+/).concat(extra).map((s) => s.replace(/\D/g, "")).filter(Boolean);
   return list.includes(d);
+}
+
+/** Números que o admin autorizou no portal (caixa «Autorizado WhatsApp»), só de pessoas activas. */
+export async function portalAllowedNumbers(supa: SupabaseClient): Promise<string[]> {
+  const [a, b] = await Promise.all([
+    supa.from("ops_wa_recipients").select("whatsapp_number").eq("wa_authorized", true).eq("status", "approved"),
+    supa.from("telegram_recipients").select("whatsapp_number").eq("wa_authorized", true).eq("status", "approved"),
+  ]);
+  return [...(a.data ?? []), ...(b.data ?? [])].map((r: { whatsapp_number: string | null }) => r.whatsapp_number ?? "").filter(Boolean);
 }
 
 /** Preferência da pessoa → definição global do admin → o canal que a pessoa tiver. null = nenhum canal. */
@@ -273,7 +282,8 @@ export async function deliver(supa: SupabaseClient, ev: StaffEvent, t: WaTarget,
     return { state: "bloqueado" as const, reason, id: data?.id };
   };
 
-  if (!opsAllowed(t.number, env)) return blocked("número não autorizado (fase de teste)");
+  const extra = await portalAllowedNumbers(supa).catch(() => [] as string[]);
+  if (!opsAllowed(t.number, env, extra)) return blocked("número não autorizado (fase de teste)");
   const st = await templateApproved(template, lang, env);
   if (!st.ok) return blocked(st.reason);
   const token = await createActionLink(supa, { kind: ev.kind, targetId: ev.target?.id, targetCode: ev.target?.code, recipientRef: t.ref, recipientName: t.name, summary: ev.summary });
@@ -353,17 +363,44 @@ function logOpsFailure(kind: OpsKind, template: string, number: string, state: s
   logError("whatsapp equipa", opsFailureMessage(template, state, reason), { aviso: kind, destino: maskPhone(number), resultado: outcome, motivo_completo: reason ?? null });
 }
 
+/** Alvo do link de acção a partir da chave guardada (ex.: «consultor:38|wa:3»). */
+export function targetFromKey(key: string | null | undefined): number | null {
+  const m = /^[a-z_]+:(\d+)(?:[|#]|$)/.exec(key ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Reenvio pedido pelo admin: avisos pendentes/bloqueados voltam à fila com um link novo e saem no próximo ciclo
+ * do agendador (que volta a verificar a autorização e o modelo). Só por acção humana; nunca automático.
+ */
+export async function requeueOpsMessages(supa: SupabaseClient, ids: number[]): Promise<number> {
+  if (!ids.length) return 0;
+  const { data } = await supa.from("ops_wa_messages").select("id, kind, recipient_ref, recipient_name, params, dedup_key, status").in("id", ids).in("status", ["pendente", "bloqueado"]);
+  let n = 0;
+  for (const m of data ?? []) {
+    const token = await createActionLink(supa, {
+      kind: m.kind, targetId: targetFromKey(m.dedup_key), recipientRef: m.recipient_ref, recipientName: m.recipient_name,
+      summary: (Array.isArray(m.params) ? m.params : []).join(" · "),
+    });
+    const { data: ok } = await supa.from("ops_wa_messages").update({ status: "em_fila", deliver_after: new Date().toISOString(), button_suffix: token, error: null, updated_at: new Date().toISOString() })
+      .eq("id", m.id).in("status", ["pendente", "bloqueado"]).select("id").maybeSingle();
+    if (ok) n++;
+  }
+  return n;
+}
+
 /** Envia os avisos WhatsApp que ficaram na fila fora do horário. Chamado pelo agendador (a cada 5 min). */
 export async function flushOpsQueue(supa: SupabaseClient, env: Env = process.env): Promise<number> {
   if (!opsEnabled(env)) return 0;
   if ((await currentOffHours(supa)).off) return 0;
   const { data } = await supa.from("ops_wa_messages").select("*").eq("status", "em_fila").lte("deliver_after", new Date().toISOString()).order("id").limit(50);
   let n = 0;
+  const extra = data?.length ? await portalAllowedNumbers(supa).catch(() => [] as string[]) : [];
   for (const m of data ?? []) {
     // Reserva a linha (se outro agendador já a apanhou, salta).
     const { data: mine } = await supa.from("ops_wa_messages").update({ status: "a_enviar", updated_at: new Date().toISOString() }).eq("id", m.id).eq("status", "em_fila").select("id").maybeSingle();
     if (!mine) continue;
-    const allowed = opsAllowed(m.wa_user, env);
+    const allowed = opsAllowed(m.wa_user, env, extra);
     const st = allowed ? await templateApproved(m.template, m.lang, env) : { ok: false as const, reason: "número não autorizado (fase de teste)" };
     if (!st.ok) {
       await supa.from("ops_wa_messages").update({ status: "pendente", error: st.reason, updated_at: new Date().toISOString() }).eq("id", m.id);

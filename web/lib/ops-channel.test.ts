@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildOutbound, chooseChannel, classifyHttp, fallbackAfter, maskPhone, opsAllowed, opsEnabled, plainText, routeStaff,
-  metaErrorReason, templateApproved, templateFor, toE164, _clearTemplateCache, type StaffEvent,
+  metaErrorReason, targetFromKey, templateApproved, templateFor, toE164, _clearTemplateCache, type StaffEvent,
 } from "./ops-channel.ts";
 
 // ---------------- Regra de escolha do canal ----------------
@@ -279,4 +279,19 @@ test("cliente de teste: pessoas só-WhatsApp fora da lista de teste não recebem
   });
   await routeStaff(db, [], ev({ customerRef: "+351961767411" }), { WHATSAPP_OPS_ENABLED: "true", WHATSAPP_TEST_NUMBERS: "351961767411" });
   assert.equal((db.tables.ops_wa_messages ?? []).length, 0);
+});
+
+test("opsAllowed: números autorizados no portal (extra)", () => {
+  const env = { WHATSAPP_OPS_ALLOWED_NUMBERS: "351961767411" };
+  assert.equal(opsAllowed("+244924734029", env), false);
+  assert.equal(opsAllowed("+244924734029", env, ["+244924734029"]), true);
+  assert.equal(opsAllowed("+244924734029", env, ["+244 924 734 029"]), true);
+  assert.equal(opsAllowed("+244923000000", env, ["+244924734029"]), false);
+});
+
+test("targetFromKey: id do alvo a partir da chave", () => {
+  assert.equal(targetFromKey("consultor:38|wa:3"), 38);
+  assert.equal(targetFromKey("consultor:38|wa:3#bloqueado#123"), 38);
+  assert.equal(targetFromKey("relatorio:diario:2026-12-16|wa:3"), null);
+  assert.equal(targetFromKey(null), null);
 });
