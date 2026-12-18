@@ -8,7 +8,7 @@ import { sendTemplate, waUserId, type WaResult } from "./whatsapp.ts";
 import { logError } from "./observe.ts";
 import { newOrderCode, trackingUrl } from "./orders.ts";
 import { luandaDate } from "./production.ts";
-import { acceptDecision, ddmmyyyy, quoteNotifyMode, quoteParams, quoteSummary, validUntil, type Quote } from "./quotes.ts";
+import { acceptDecision, ddmmyyyy, quoteNotifyMode, quoteParams, quoteSendBlock, quoteSummary, validUntil, type Quote } from "./quotes.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -83,6 +83,9 @@ export async function sendQuoteToCustomer(supa: SupabaseClient, q: Quote): Promi
   let r: WaResult & { skipped?: string };
   const mode = quoteNotifyMode();
   const user = waUserId(q.customer_ref);
+  const params = quoteParams(q);
+  const block = quoteSendBlock(q);
+  if (block) return { ok: false, skipped: block === "ja_enviado" ? "proposta já enviada" : "falha anterior: verificar o estado antes de reenviar" };
   if (mode === "off") r = { ok: false, skipped: "desligado" };
   else if (!process.env.WHATSAPP_TEMPLATE_PROPOSTA) r = { ok: false, skipped: "modelo_inactivo" };
   else if (!user) r = { ok: false, skipped: "cliente sem número WhatsApp" };
@@ -90,13 +93,14 @@ export async function sendQuoteToCustomer(supa: SupabaseClient, q: Quote): Promi
   else {
     const { data: out } = await supa.from("wa_opt_outs").select("wa_user").eq("wa_user", user).maybeSingle();
     r = out ? { ok: false, skipped: "cliente pediu para parar" }
-      : await sendTemplate(q.customer_ref, "WHATSAPP_TEMPLATE_PROPOSTA", quoteParams(q), {
+      : await sendTemplate(q.customer_ref, "WHATSAPP_TEMPLATE_PROPOSTA", params, {
         modo_conversa: "cliente", outbound_reason: "proposta_orcamento", customer_name: q.customer_name ?? "",
         next_step: `Proposta do Orçamento n.º ${q.id} enviada: ${q.product ?? "pedido"}, ${q.quantity ?? "—"} un., total ${kzFmt(q.total_kz)}, válida até ${ddmmyyyy(q.valid_until)}. Se o cliente aceitar ou recusar, usar responder_orcamento.`.slice(0, 500),
       });
     if (!r.ok && !r.skipped) logError("whatsapp cliente", `luena_proposta_orcamento → falhado: ${r.error ?? "erro"}`, { quote: q.id });
   }
-  const patch: Record<string, unknown> = { wa_result: { ...r, at: new Date().toISOString() } };
+  // Guarda os valores exactos das 6 variáveis ({{1}}…{{6}}) junto do resultado.
+  const patch: Record<string, unknown> = { wa_result: { ...r, params, mode, at: new Date().toISOString() } };
   if (r.ok) Object.assign(patch, { status: "enviado", sent_at: new Date().toISOString() });
   await supa.from("quotes").update(patch).eq("id", q.id).in("status", ["oficial", "enviado"]);
   return r;

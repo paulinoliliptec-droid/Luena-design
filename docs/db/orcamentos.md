@@ -19,3 +19,10 @@ Migração `escalations_temperatura`: `escalations.temperature` (quente/morno/fr
 `temperature_reason`, `alerted_at`. Cron `luena-leads-mornos` (`0 7 * * 1-6` UTC = 8h Luanda) →
 `private.luena_report('leads')` → lista dos mornos por atender. Limite de valor: env `LEAD_HOT_KZ` (omissão 100.000).
 Quente: alerta normal 🔥. Morno: alerta Telegram sem som, sem WhatsApp, abaixo dos quentes. Frio: sem alerta.
+
+## Proposta pelo WhatsApp (18/12/2026)
+- Modelo `luena_proposta_orcamento` (pt_PT, UTILITY): `{{1}}` nome, `{{2}}` produto, `{{3}}` quantidade, `{{4}}` valor sem «Kz» (ex. 360.000), `{{5}}` prazo, `{{6}}` válido até. Botões: «Aceitar proposta», «Falar com consultor».
+- `quotes.wa_result` guarda o resultado, o modo (test/live) e os valores exactos das 6 variáveis (`params`).
+- Idempotência: não reenvia se já foi enviada (`sent_at`/`enviado`) nem repete sozinho depois de uma falha; verificar o estado antes de reenviar à mão.
+- «Falar com consultor»: o agente escala (`escalar_consultor`); a escalada fica ligada ao orçamento em aberto do mesmo número (`consultant_requested_at`, `consultant_escalation_id`).
+- Estados: oficial → enviado → aceite | recusado | expirado (o sync expira pela validade).

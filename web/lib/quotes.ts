@@ -13,7 +13,7 @@ export type Quote = {
   quantity: number | null; unit_kz: number | null; total_kz: number | null; deadline_text: string | null; due_date: string | null;
   urgent: boolean | null; next_step: string | null; note: string | null; lost_reason: string | null; raw_text: string | null;
   source: "voz" | "texto" | "perguntas" | null; ask_field: string | null; reported_by: string | null; reported_chat: number | null;
-  approved_by: string | null; approved_at: string | null; valid_until: string | null; sent_at: string | null; wa_result: unknown;
+  approved_by: string | null; approved_at: string | null; valid_until: string | null; sent_at: string | null; wa_result: unknown; consultant_requested_at?: string | null; consultant_escalation_id?: number | null;
   accepted_at: string | null; tg_messages: { chat_id: number; message_id: number }[]; created_at: string; updated_at: string;
 };
 
@@ -164,6 +164,14 @@ export function acceptDecision(q: Pick<Quote, "status" | "valid_until" | "order_
 export function quoteParams(q: Pick<Quote, "customer_name" | "product" | "quantity" | "total_kz" | "deadline_text" | "valid_until">): string[] {
   const nome = (q.customer_name ?? "").trim().split(/\s+/)[0] || "cliente";
   return [nome, q.product ?? "—", String(q.quantity ?? "—"), kzFmt(q.total_kz).replace(/ Kz$/, ""), q.deadline_text || "a combinar", ddmmyyyy(q.valid_until)];
+}
+
+/** Idempotência: não reenviar se já foi enviada, nem repetir sozinho depois de uma falha (verificar primeiro). */
+export function quoteSendBlock(q: Pick<Quote, "status" | "sent_at" | "wa_result">): "ja_enviado" | "falha_anterior" | null {
+  if (q.sent_at || q.status === "enviado") return "ja_enviado";
+  const w = (q.wa_result ?? null) as { ok?: boolean; skipped?: string; error?: string } | null;
+  if (w && !w.ok && !w.skipped && w.error) return "falha_anterior";
+  return null;
 }
 
 export type QuoteNotifyMode = "off" | "test" | "live";

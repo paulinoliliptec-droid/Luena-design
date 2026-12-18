@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptDecision, approvalAudience, canTransition, missingFields, nextQuestion, officialDecision, parseQuoteCallback,
-  proofReplyTarget, quoteNotifyMode, quoteParams, replyTarget, reportGate, validUntil,
+  proofReplyTarget, quoteNotifyMode, quoteParams, quoteSendBlock, replyTarget, reportGate, validUntil,
 } from "./quotes.ts";
 import { heuristicParse, normalizeParsed, parseKzSpoken } from "./quote-parse.ts";
 
@@ -99,4 +99,16 @@ test("relato: leitura simples sem IA", () => {
   assert.equal(p.quantity, 30);
   assert.equal(p.resultado, "ganho");
   assert.equal(heuristicParse("cliente desistiu").resultado, "perdido");
+});
+
+test("quoteSendBlock: não reenvia nem repete falhas", () => {
+  assert.equal(quoteSendBlock({ status: "oficial", sent_at: null, wa_result: null }), null);
+  assert.equal(quoteSendBlock({ status: "oficial", sent_at: null, wa_result: { ok: false, skipped: "desligado" } }), null);
+  assert.equal(quoteSendBlock({ status: "enviado", sent_at: "2026-12-18T10:00:00Z", wa_result: { ok: true } }), "ja_enviado");
+  assert.equal(quoteSendBlock({ status: "oficial", sent_at: null, wa_result: { ok: false, error: "Meta 131026" } }), "falha_anterior");
+});
+
+test("quoteParams: ordem do modelo aprovado e valor sem Kz", () => {
+  const p = quoteParams({ customer_name: "Garcia Monteiro", product: "T-shirt", quantity: 30, total_kz: 360000, deadline_text: "6 dias úteis", valid_until: "2026-12-25" });
+  assert.deepEqual(p, ["Garcia", "T-shirt", "30", "360.000", "6 dias úteis", "25/12/2026"]);
 });

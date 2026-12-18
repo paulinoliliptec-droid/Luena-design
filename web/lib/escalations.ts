@@ -146,6 +146,7 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
   if (error || !row) throw new Error(`escalations: ${error?.message ?? "sem linha"}`);
   const e = row as Escalation;
   if (customerId) await supa.from("crm_activities").insert({ customer_id: customerId, kind: "sistema", body: `Escalada #${e.id} (${lead.temperature}) para consultor: ${input.question.slice(0, 300)}` });
+  if (e.customer_ref) await markQuoteConsultant(supa, e.customer_ref, e.id);
   if (lead.temperature === "frio") return { id: e.id, telegram: 0, whatsapp: 0, duplicate: false, temperature: "frio", missing: lead.missing };
   if (lead.temperature === "morno") return { ...(await notifyEscalation(supa, e, phone, lead.why, "morno")), temperature: "morno", missing: lead.missing };
   // Um lead quente substitui pedidos mornos/frios do mesmo número que ninguém pegou ainda.
@@ -154,6 +155,16 @@ export async function registerEscalation(supa: SupabaseClient, input: Escalation
       .eq("customer_ref", e.customer_ref).neq("id", e.id).in("temperature", ["morno", "frio"]).eq("status", "aberta");
   }
   return { ...(await notifyEscalation(supa, e, phone, lead.why)), temperature: "quente", missing: [] };
+}
+
+/** «Falar com consultor» depois de uma proposta: fica registado no orçamento em aberto deste número. */
+async function markQuoteConsultant(supa: SupabaseClient, ref: string, escalationId: number) {
+  const { data } = await supa.from("quotes").select("id").eq("customer_ref", ref).in("status", ["oficial", "enviado"])
+    .order("created_at", { ascending: false }).limit(1);
+  const id = data?.[0]?.id;
+  if (!id) return;
+  await supa.from("quotes").update({ consultant_requested_at: new Date().toISOString(), consultant_escalation_id: escalationId }).eq("id", id);
+  await supa.from("audit_logs").insert({ actor: "agente", action: "quote.consultant", target: `quote:${id}`, details: { escalation: escalationId } });
 }
 
 const phoneOf = (e: Escalation) => (e.customer_ref && /^\+\d+$/.test(e.customer_ref) ? e.customer_ref : null);
