@@ -61,7 +61,7 @@ export default async function Painel({ params }: { params: Promise<{ token: stri
           <ul>{(comms ?? []).map((c) => <li key={c.id}>{nameOf(c.crm_customers)} · <b>{kz(Number(c.amount_kz))}</b> (de {kz(Number(c.base_kz))}) · {ST[c.status] ?? c.status}{c.status === "paga" ? ` em ${date(c.paid_at)}` : c.status === "disponivel" ? ` até ${date(c.pay_by)}` : ""}</li>)}</ul>
         )}
       </section>
-      <PainelAccoes token={token} iban={aff.iban} mcx={aff.mcx_express} />
+      <PainelAccoes token={token} iban={aff.iban} mcx={aff.mcx_express} available={sum("disponivel")} requestedAt={aff.payout_requested_at ? date(aff.payout_requested_at) : null} />
     </main>
   );
 }

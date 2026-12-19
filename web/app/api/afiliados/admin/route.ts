@@ -92,6 +92,9 @@ export async function POST(req: Request) {
       if (!c) return Response.json({ error: "Só se pagam comissões «a pagar»." }, { status: 409 });
       const { data: a } = await supa.from("affiliates").select("id, phone").eq("id", c.affiliate_id).maybeSingle();
       if (a) await notifyAffiliate(supa, a, "paga", [kz(Number(c.amount_kz))]);
+      // Pedido de pagamento resolvido quando já não há nada «a pagar».
+      const { count: left } = await supa.from("affiliate_commissions").select("id", { count: "exact", head: true }).eq("affiliate_id", c.affiliate_id).eq("status", "disponivel");
+      if (!left) await supa.from("affiliates").update({ payout_requested_at: null, updated_at: now }).eq("id", c.affiliate_id);
       await log("affiliate.commission.pay", id, { ref });
       return Response.json({ ok: true });
     }

@@ -1,8 +1,10 @@
 "use client";
-// Acções do afiliado: dados de pagamento e reclamar um cliente que chegou sem código.
+// Acções do afiliado: pedir o pagamento, dados de pagamento e reclamar um cliente que chegou sem código.
 import { useState } from "react";
 
-export function PainelAccoes({ token, iban, mcx }: { token: string; iban: string | null; mcx: string | null }) {
+const kz = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} Kz`;
+
+export function PainelAccoes({ token, iban, mcx, available, requestedAt }: { token: string; iban: string | null; mcx: string | null; available: number; requestedAt: string | null }) {
   const [d, setD] = useState({ iban: iban ?? "", mcx_express: mcx ?? "" });
   const [claim, setClaim] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
@@ -13,6 +15,12 @@ export function PainelAccoes({ token, iban, mcx }: { token: string; iban: string
   }
   return (
     <>
+      <section className="track-card">
+        <h2>Receber as comissões</h2>
+        {available > 0 ? <p>Tem <b>{kz(available)}</b> a receber. Não há valor mínimo.</p> : <p className="muted">Ainda não tem comissões a receber.</p>}
+        {requestedAt && <p className="muted">Pedido enviado a {requestedAt}. A equipa foi avisada.</p>}
+        <button className="btn btn-sm" disabled={!(available > 0)} onClick={() => post({ action: "solicitar" }, "Pedido enviado. A equipa da Luena Design foi avisada e faz a transferência em breve.")}>Solicitar pagamento</button>
+      </section>
       <section className="track-card">
         <h2>Dados de pagamento</h2>
         <label>IBAN<input value={d.iban} onChange={(e) => setD({ ...d, iban: e.target.value })} /></label>

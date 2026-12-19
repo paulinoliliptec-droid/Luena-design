@@ -86,3 +86,6 @@ create policy "admin vê comissões" on public.affiliate_commissions for select 
 insert into public.app_settings(key, value, updated_by)
 values ('afiliados', '{"enabled": false, "rate_pct": 1, "base": "antes_do_desconto", "pay_within_working_days": 5, "hold_days": 0, "attribution_window_days": null, "min_payout_kz": null, "notify_proforma": false}'::jsonb, 'migração afiliados')
 on conflict (key) do nothing;
+
+-- 19/12: botão «Solicitar pagamento» no painel do afiliado (migração «afiliados_pedido_pagamento»).
+alter table public.affiliates add column if not exists payout_requested_at timestamptz;

@@ -1,7 +1,7 @@
 // Acções do afiliado no painel (autenticado pelo link mágico): actualizar dados de pagamento e reclamar
 // um cliente que chegou sem o código. A reclamação fica à espera da aprovação do admin.
 import { serviceClient } from "@/lib/staff-auth";
-import { affiliateFromPanelToken, normalizeIban, normalizePhone } from "@/lib/affiliates";
+import { affiliateFromPanelToken, kz, loadSettings, normalizeIban, normalizePhone, notifyStaff, payoutRequestError } from "@/lib/affiliates";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +20,20 @@ export async function POST(req: Request) {
     if (!iban || !mcx) return Response.json({ error: "IBAN (AO06 + 21 dígitos) e número Multicaixa Express válidos, por favor." }, { status: 400 });
     await supa.from("affiliates").update({ iban, mcx_express: mcx, updated_at: new Date().toISOString() }).eq("id", aff.id);
     await supa.from("audit_logs").insert({ actor: `afiliado ${aff.code}`, action: "affiliate.payment_data", target: String(aff.id), details: {} });
+    return Response.json({ ok: true });
+  }
+
+  if (b.action === "solicitar") {
+    // Pedido de pagamento: avisa quem trata dos pagamentos (Telegram) e fica marcado no portal.
+    const { data: comms } = await supa.from("affiliate_commissions").select("amount_kz").eq("affiliate_id", aff.id).eq("status", "disponivel");
+    const available = (comms ?? []).reduce((a, c) => a + Number(c.amount_kz), 0);
+    const settings = await loadSettings(supa);
+    const err = payoutRequestError({ availableKz: available, iban: aff.iban, mcx: aff.mcx_express, lastRequestedAt: aff.payout_requested_at, minPayoutKz: settings.min_payout_kz });
+    if (err) return Response.json({ error: err }, { status: 409 });
+    const now = new Date().toISOString();
+    await supa.from("affiliates").update({ payout_requested_at: now, updated_at: now }).eq("id", aff.id);
+    const sent = await notifyStaff(supa, `💸 <b>Afiliado pede o pagamento</b>\n${aff.name.replace(/[<>&]/g, "")} (${aff.code}) pede já <b>${kz(available)}</b> em ${(comms ?? []).length} comissão(ões).\nIBAN: ${aff.iban ?? "—"} · Express: ${aff.mcx_express ?? "—"}\nPortal: Vendas → Afiliados → Comissões a pagar.`);
+    await supa.from("audit_logs").insert({ actor: `afiliado ${aff.code}`, action: "affiliate.payout_request", target: String(aff.id), details: { available_kz: available, telegram: sent } });
     return Response.json({ ok: true });
   }
 

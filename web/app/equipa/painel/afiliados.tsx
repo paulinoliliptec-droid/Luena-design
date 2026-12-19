@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Settings = { enabled: boolean; rate_pct: number; pay_within_working_days: number; hold_days: number; attribution_window_days: number | null; min_payout_kz: number | null };
-type Aff = { id: number; code: string; name: string; email: string; phone: string; status: string; rate_pct: number | null; iban: string | null; mcx_express: string | null; created_at: string };
+type Aff = { id: number; code: string; name: string; email: string; phone: string; status: string; rate_pct: number | null; iban: string | null; mcx_express: string | null; created_at: string; payout_requested_at: string | null };
 type Claim = { id: number; affiliate_id: number; claim_phone: string | null; created_at: string; affiliates: { code: string; name: string } | null };
 type Comm = { id: number; affiliate_id: number; customer_id: string | null; amount_kz: number; base_kz: number; rate_pct: number; status: string; pay_by: string | null; paid_at: string | null; payment_ref: string | null; created_at: string; affiliates: { code: string; name: string; iban: string | null; mcx_express: string | null } | null };
 
@@ -23,7 +23,7 @@ export function Afiliados({ sb, openCustomer }: { sb: SupabaseClient; openCustom
   const load = useCallback(async () => {
     const [st, a, c, k, cl] = await Promise.all([
       sb.from("app_settings").select("value").eq("key", "afiliados").maybeSingle(),
-      sb.from("affiliates").select("id, code, name, email, phone, status, rate_pct, iban, mcx_express, created_at").order("id", { ascending: false }),
+      sb.from("affiliates").select("id, code, name, email, phone, status, rate_pct, iban, mcx_express, created_at, payout_requested_at").order("id", { ascending: false }),
       sb.from("affiliate_customers").select("id, affiliate_id, claim_phone, created_at, affiliates(code, name)").eq("status", "por_aprovar").order("id"),
       sb.from("affiliate_commissions").select("id, affiliate_id, customer_id, amount_kz, base_kz, rate_pct, status, pay_by, paid_at, payment_ref, created_at, affiliates(code, name, iban, mcx_express)").order("id", { ascending: false }).limit(300),
       sb.from("affiliate_clicks").select("affiliate_id").limit(10000),
@@ -53,6 +53,7 @@ export function Afiliados({ sb, openCustomer }: { sb: SupabaseClient; openCustom
   }
   const linkMsg = (j: Record<string, string>) => `Link do painel (copie e envie ao afiliado): ${j.panel} · Link de partilha: ${j.link} · WhatsApp: ${j.whatsapp}`;
   const toPay = comms.filter((c) => c.status === "disponivel");
+  const asked = new Map(affs.filter((a) => a.payout_requested_at).map((a) => [a.id, a.payout_requested_at as string]));
 
   return (
     <section className="panel">
@@ -72,11 +73,12 @@ export function Afiliados({ sb, openCustomer }: { sb: SupabaseClient; openCustom
 
       <div className="card">
         <h3>Comissões a pagar ({toPay.length}) · {kz(toPay.reduce((a, c) => a + Number(c.amount_kz), 0))}</h3>
+        {asked.size > 0 && <p className="error">💸 {asked.size} afiliado(s) pediram o pagamento: {affs.filter((a) => asked.has(a.id)).map((a) => `${a.name} (${a.code}) a ${d(a.payout_requested_at)}`).join(" · ")}</p>}
         <button className="btn btn-sm btn-ghost" onClick={csv}>Exportar CSV</button>
         <table><thead><tr><th>Afiliado</th><th>Comissão</th><th>Base</th><th>Pagar até</th><th>IBAN / Express</th><th></th></tr></thead>
           <tbody>{toPay.map((c) => (
             <tr key={c.id}>
-              <td>{c.affiliates?.name} ({c.affiliates?.code})</td><td><b>{kz(c.amount_kz)}</b></td><td>{kz(c.base_kz)} · {c.rate_pct} %</td><td>{d(c.pay_by)}</td>
+              <td>{c.affiliates?.name} ({c.affiliates?.code}){asked.has(c.affiliate_id) && <> <span className="pill pill-red">pediu pagamento</span></>}</td><td><b>{kz(c.amount_kz)}</b></td><td>{kz(c.base_kz)} · {c.rate_pct} %</td><td>{d(c.pay_by)}</td>
               <td>{c.affiliates?.iban ?? "—"}<br />{c.affiliates?.mcx_express ?? "—"}</td>
               <td>
                 <button className="btn btn-sm" onClick={() => { const ref = prompt("Referência da transferência"); if (ref) call({ action: "pagar", id: c.id, ref }, () => "Comissão marcada como paga."); }}>Paga</button>{" "}

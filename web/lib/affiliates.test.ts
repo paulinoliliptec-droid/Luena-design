@@ -79,3 +79,16 @@ test("afiliados: nenhuma mensagem fora da lista de testes", () => {
   assert.equal(mayMessage("244911111111", { AFFILIATE_WA_TEST_ALLOWLIST: "923456789" }), false);
   assert.equal(mayMessage("244911111111", { AFFILIATE_WA_LIVE: "1" }), true);
 });
+
+test("pedido de pagamento: sem mínimo, precisa de saldo, dados e 24 h entre pedidos", async () => {
+  const { payoutRequestError } = await import("./affiliates.ts");
+  const now = new Date("2026-12-19T12:00:00Z");
+  const base = { availableKz: 1500, iban: "AO06000000000000000000000", mcx: null, lastRequestedAt: null, minPayoutKz: null, now };
+  assert.equal(payoutRequestError(base), null);
+  assert.equal(payoutRequestError({ ...base, availableKz: 1 }), null); // sem valor mínimo
+  assert.match(payoutRequestError({ ...base, availableKz: 0 })!, /Ainda não tem/);
+  assert.match(payoutRequestError({ ...base, iban: null })!, /IBAN/);
+  assert.match(payoutRequestError({ ...base, lastRequestedAt: "2026-12-19T02:00:00Z" })!, /Já pediu/);
+  assert.equal(payoutRequestError({ ...base, lastRequestedAt: "2026-12-18T11:00:00Z" }), null);
+  assert.match(payoutRequestError({ ...base, minPayoutKz: 5000 })!, /mínimo/);
+});

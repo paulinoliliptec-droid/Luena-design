@@ -229,13 +229,36 @@ export async function commissionFromProof(supa: SupabaseClient, proof: { id: num
   if (error) return { created: false, reason: error.code === "23505" ? "já existia" : error.message };
   await notifyAffiliate(supa, aff, "comissao", [kz(c.amount_kz), kz(c.base_kz)]);
   // Aviso a quem trata dos pagamentos no Telegram.
+  await notifyStaff(supa, `🤝 <b>Comissão de afiliado</b>\n${escHtml(aff.name)} (${aff.code}): <b>${kz(c.amount_kz)}</b> (${rate} % de ${kz(c.base_kz)}).\nPagar por transferência até ${payBy.split("-").reverse().join("/")}. Ver no portal: Vendas → Afiliados.`);
+  return { created: true, reason: aff.code, amount_kz: c.amount_kz };
+}
+
+const escHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Aviso no Telegram a quem trata dos pagamentos (destinatários aprovados com notify_payments). */
+export async function notifyStaff(supa: SupabaseClient, text: string): Promise<number> {
   try {
     const { tgCall } = await import("./payments.ts");
     const { data: admins } = await supa.from("telegram_recipients").select("chat_id").eq("status", "approved").eq("notify_payments", true);
-    const text = `🤝 <b>Comissão de afiliado</b>\n${aff.name} (${aff.code}): <b>${kz(c.amount_kz)}</b> (${rate} % de ${kz(c.base_kz)}).\nPagar por transferência até ${payBy.split("-").reverse().join("/")}. Ver no portal: Vendas → Afiliados.`;
     await Promise.all((admins ?? []).map((a: { chat_id: number }) => tgCall("sendMessage", { chat_id: a.chat_id, text, parse_mode: "HTML" })));
-  } catch (e) { console.error("afiliados telegram:", e instanceof Error ? e.message : e); }
-  return { created: true, reason: aff.code, amount_kz: c.amount_kz };
+    return admins?.length ?? 0;
+  } catch (e) { console.error("afiliados telegram:", e instanceof Error ? e.message : e); return 0; }
+}
+
+/** Intervalo mínimo entre dois pedidos de pagamento do mesmo afiliado. */
+export const PAYOUT_REQUEST_COOLDOWN_H = 24;
+
+/**
+ * O afiliado pode pedir o pagamento já? Precisa de comissões «a pagar», de dados de pagamento e de não ter
+ * pedido nas últimas 24 horas. Sem mínimo, salvo se o admin o definir (min_payout_kz).
+ */
+export function payoutRequestError(i: { availableKz: number; iban: string | null; mcx: string | null; lastRequestedAt: string | null; minPayoutKz: number | null; now?: Date }): string | null {
+  const now = i.now ?? new Date();
+  if (!(i.availableKz > 0)) return "Ainda não tem comissões a pagar.";
+  if (i.minPayoutKz != null && i.availableKz < i.minPayoutKz) return `O valor mínimo para levantar é ${kz(i.minPayoutKz)}.`;
+  if (!i.iban && !i.mcx) return "Indique primeiro o IBAN ou o número Multicaixa Express.";
+  if (i.lastRequestedAt && now.getTime() - new Date(i.lastRequestedAt).getTime() < PAYOUT_REQUEST_COOLDOWN_H * 3_600_000) return "Já pediu o pagamento. A equipa foi avisada e trata dele em breve.";
+  return null;
 }
 
 /** Passa a «disponível» as comissões pendentes cujo prazo de retenção já passou (só se hold_days > 0). */
@@ -253,7 +276,7 @@ export async function issuePanelLink(supa: SupabaseClient, affiliateId: number, 
 
 export async function affiliateFromPanelToken(supa: SupabaseClient, token: string) {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null;
-  const { data } = await supa.from("affiliates").select("id, code, name, email, phone, status, iban, mcx_express, rate_pct, panel_token_expires").eq("panel_token_hash", hashToken(token)).maybeSingle();
+  const { data } = await supa.from("affiliates").select("id, code, name, email, phone, status, iban, mcx_express, rate_pct, panel_token_expires, payout_requested_at").eq("panel_token_hash", hashToken(token)).maybeSingle();
   if (!data || !data.panel_token_expires || new Date(data.panel_token_expires) < new Date()) return null;
   return data;
 }
