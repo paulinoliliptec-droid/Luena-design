@@ -19,13 +19,15 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron" | "link-de-acao" | "publico-afiliado" | "link-de-afiliado";
+type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron" | "link-de-acao" | "publico-afiliado" | "link-de-afiliado" | "callback-criativo2d";
 
 // Mapa de permissões: cada rota tem de estar aqui. Uma rota nova sem classificação faz o teste falhar.
 const MAP: Record<string, Guard> = {
   "afiliados/admin": "admin",
   "afiliados/painel": "link-de-afiliado",
   "afiliados/registo": "publico-afiliado",
+  "criativos/2d": "admin",
+  "criativos/2d/pronto": "callback-criativo2d",
   "agent/catalogo": "agente",
   "agent/comprovativo": "agente",
   "agent/criativo": "agente",
@@ -72,6 +74,8 @@ const MUST: Record<Guard, RegExp[]> = {
   "publico-afiliado": [/settings\.enabled/, /recentFails/, /website/],
   // Painel do afiliado: o link mágico (hash, 30 dias) autoriza.
   "link-de-afiliado": [/affiliateFromPanelToken/],
+  // Resposta do Cloud Run: código aleatório de cada trabalho, comparado em tempo constante em handleCallback.
+  "callback-criativo2d": [/handleCallback\(supa, body, bearer\)/, /authorization/],
 };
 
 const routes = walk(API).map((f) => ({ file: f, key: relative(API, f).replace(/\/route\.ts$/, "").replace(/\\/g, "/") }));

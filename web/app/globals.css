@@ -544,3 +544,11 @@ button.kpi { font: inherit; text-align: left; cursor: pointer; }
 /* Fotografias das etapas de produção */
 .prod-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .prod-photos img { width: 88px; height: 88px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+/* Criativo 2D (spec A) */
+.c2d { width: 100%; border: 1px solid var(--line, #e5e5e5); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+.c2d-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.c2d-row input[type="text"], .c2d-row input:not([type]) { flex: 1; min-width: 160px; }
+.c2d-texts { display: grid; gap: 6px; }
+.c2d-jobs { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.c2d-done { display: flex; gap: 12px; align-items: flex-start; margin-top: 6px; flex-wrap: wrap; }
+.c2d-done ul { margin: 0; padding-left: 0; list-style: none; }

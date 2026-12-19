@@ -2,6 +2,7 @@
 // Pedidos de criativo: propostas geradas (Muse), ficheiros do cliente e estado da aprovação.
 import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { Criativo2D } from "./criativo2d";
 
 type C = {
   id: number; customer_name: string | null; customer_ref: string | null; customer_id: string | null; product_name: string | null; brief: string;
@@ -41,7 +42,7 @@ export function Criativos({ sb, me, openCustomer }: { sb: SupabaseClient; me: { 
 
   return (
     <div className="rh">
-      <p className="staff-intro">Quando o cliente pede uma peça personalizada, o agente gera uma proposta visual (Muse Image) e envia-a no WhatsApp. Se a geração falhar, o pedido aparece aqui como «Preparar proposta». Depois da aprovação, o designer prepara o ficheiro de impressão no Illustrator a partir da proposta e do logótipo original.</p>
+      <p className="staff-intro">Quando o cliente pede uma peça personalizada, o agente gera uma proposta visual (Muse Image) e envia-a no WhatsApp. Se a geração falhar, o pedido aparece aqui como «Preparar proposta». Depois da aprovação, «Gerar criativo 2D» prepara o ficheiro de impressão (PNG 300 DPI, SVG, PDF e EPS, em RGB e/ou CMYK), que abre e se edita no Illustrator.</p>
       <div className="crm-filters esc-filters">
         <button className={filter === "abertos" ? "on" : ""} onClick={() => setFilter("abertos")}>Em curso</button>
         <button className={filter === "todos" ? "on" : ""} onClick={() => setFilter("todos")}>Todos</button>
@@ -75,6 +76,7 @@ export function Criativos({ sb, me, openCustomer }: { sb: SupabaseClient; me: { 
                   {(c.status === "registado" || c.status === "alteracoes") && <button className="btn btn-sm btn-ghost" onClick={() => setStatus(c, "gerado")}>Já enviei a proposta ao cliente</button>}
                   {(c.status === "gerado" || c.status === "registado" || c.status === "alteracoes") && <button className="btn btn-sm btn-ghost" onClick={() => setStatus(c, "aprovado")}>Cliente aprovou</button>}
                 </div>
+                <div className="esc-actions"><Criativo2D sb={sb} creativeId={c.id} /></div>
                 {c.designer && <small className="staff-note">Designer: {c.designer}</small>}
               </li>
             );
