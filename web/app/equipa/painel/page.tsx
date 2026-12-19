@@ -15,6 +15,7 @@ import { Relatorios } from "./relatorios";
 import { Financas } from "./financas";
 import { Logistica } from "./logistica";
 import { Observabilidade } from "./observabilidade";
+import { Afiliados } from "./afiliados";
 
 const ROLE_LABEL: Record<string, string> = { admin: "Administrador", section_lead: "Responsável de secção", employee: "Funcionário" };
 // Separadores de todos os funcionários e os só do administrador.
@@ -27,7 +28,7 @@ const STAFF_TABS = [
 const AREAS: { id: string; title: string; icon: string; desc: string; tabs: { id: string; label: string }[] }[] = [
   { id: "vendas", title: "Vendas", icon: "💬", desc: "Conversas do agente, clientes, propostas visuais e preços.", tabs: [
     { id: "conversas", label: "Conversas" }, { id: "clientes", label: "Clientes" }, { id: "pipeline", label: "Pipeline" },
-    { id: "criativos", label: "Criativos" }, { id: "catalogo", label: "Catálogo e preços" }, { id: "consultores", label: "Consultores" }] },
+    { id: "criativos", label: "Criativos" }, { id: "catalogo", label: "Catálogo e preços" }, { id: "consultores", label: "Consultores" }, { id: "afiliados", label: "Afiliados" }] },
   { id: "producao", title: "Encomendas e produção", icon: "🧵", desc: "Encomendas pagas, etapas por secção e prazos.", tabs: [
     { id: "encomendas", label: "Encomendas" }, { id: "producao", label: "Produção" }] },
   { id: "financas", title: "Finanças", icon: "💰", desc: "Comprovativos, entradas e saídas, facturas, extracto, pendentes e investidores.", tabs: [
@@ -129,6 +130,7 @@ export default function Painel() {
         {isAdmin && tab === "catalogo" && <Catalogo sb={sb} />}
         {isAdmin && tab === "encomendas" && <Encomendas sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "consultores" && <Consultores sb={sb} openCustomer={openCustomer} />}
+        {isAdmin && tab === "afiliados" && <Afiliados sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "pagamentos" && <Pagamentos sb={sb} openCustomer={openCustomer} />}
         {isAdmin && tab === "equipa" && <Equipa sb={sb} me={me} />}
         {isAdmin && tab === "salarios" && <Salarios sb={sb} me={me} />}

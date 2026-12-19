@@ -19,10 +19,13 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron" | "link-de-acao";
+type Guard = "admin" | "equipa-secao" | "equipa-propria" | "agente" | "cron" | "webhook-elevenlabs" | "webhook-telegram" | "link-de-acesso" | "admin-cron" | "link-de-acao" | "publico-afiliado" | "link-de-afiliado";
 
 // Mapa de permissões: cada rota tem de estar aqui. Uma rota nova sem classificação faz o teste falhar.
 const MAP: Record<string, Guard> = {
+  "afiliados/admin": "admin",
+  "afiliados/painel": "link-de-afiliado",
+  "afiliados/registo": "publico-afiliado",
   "agent/catalogo": "agente",
   "agent/comprovativo": "agente",
   "agent/criativo": "agente",
@@ -65,6 +68,10 @@ const MUST: Record<Guard, RegExp[]> = {
   "link-de-acesso": [/findActiveLink/],
   // Botão do modelo WhatsApp: o token autoriza, e a acção volta a verificar as permissões da pessoa (mayDo em runAction).
   "link-de-acao": [/findActionLink/, /runAction/],
+  // Registo público: só com o programa ligado, limite por endereço e armadilha para robôs.
+  "publico-afiliado": [/settings\.enabled/, /recentFails/, /website/],
+  // Painel do afiliado: o link mágico (hash, 30 dias) autoriza.
+  "link-de-afiliado": [/affiliateFromPanelToken/],
 };
 
 const routes = walk(API).map((f) => ({ file: f, key: relative(API, f).replace(/\/route\.ts$/, "").replace(/\\/g, "/") }));

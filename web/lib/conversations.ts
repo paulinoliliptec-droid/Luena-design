@@ -152,6 +152,16 @@ export async function ingestConversation(supa: SupabaseClient, d: any): Promise<
 
   const customerId = await upsertCustomer(supa, c);
 
+  // Programa de afiliados: liga o cliente ao afiliado se a 1.ª mensagem trouxer o código LUE-XXXX.
+  if (customerId && c.channel === "whatsapp") {
+    const firstMessage = c.transcript.find((m: { role: string }) => m.role === "user")?.message ?? "";
+    if (/LUE/i.test(firstMessage)) {
+      const { attributeFromConversation } = await import("./affiliates.ts");
+      await attributeFromConversation(supa, { customerId, customerPhone: c.customer_phone, customerName: c.customer_name, firstMessage, startedAt: c.started_at, conversationId: c.el_conversation_id })
+        .catch((e) => console.error("afiliados:", e instanceof Error ? e.message : e));
+    }
+  }
+
   // Pedido para parar os avisos («PARAR», «não quero receber mais»…): deixa de receber modelos de saída.
   if (c.channel === "whatsapp" && c.customer_phone && c.transcript.some((m: { role: string; message: string }) => m.role === "user" && isStopRequest(m.message))) {
     await recordOptOut(supa, c.customer_phone, "whatsapp", `conversa ${c.el_conversation_id}`).catch((e) => console.error("opt-out:", e instanceof Error ? e.message : e));

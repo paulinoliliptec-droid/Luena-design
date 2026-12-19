@@ -262,6 +262,11 @@ export async function afterProofValidated(supa: SupabaseClient, proof: Proof, or
   for (const m of proof.tg_messages ?? []) {
     await tgCall("sendMessage", { chat_id: m.chat_id, text: info, parse_mode: "HTML", reply_markup: { inline_keyboard: rows }, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   }
+  // Programa de afiliados: comissão sobre o pagamento validado (idempotente pelo comprovativo).
+  try {
+    const { commissionFromProof } = await import("./affiliates.ts");
+    await commissionFromProof(supa, proof, order.id);
+  } catch (e) { console.error("afiliados comissão:", e instanceof Error ? e.message : e); }
   return { order, productionNotified: sent.filter(Boolean).length };
 }
 
