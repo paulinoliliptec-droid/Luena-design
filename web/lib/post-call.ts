@@ -28,12 +28,36 @@ export function forwardText(q: Pick<Quote, "id" | "customer_name" | "product" | 
   ].filter((l) => l !== null).join("\n");
 }
 
-/** pick:rel:<pendente>:<escalada> (relato) · pick:prf:<pendente>:<orçamento> (comprovativo) */
-export function parsePickCallback(data: unknown): { kind: "rel" | "prf"; pending: number; target: number } | null {
+/** pick:rel:<pendente>:<escalada> (relato) · pick:prf:<pendente>:<orçamento> (comprovativo) ·
+ *  pick:dir:<pendente>:<n.º do candidato | 99 = cliente novo | 0 = cancelar> (preço dito directamente pelo administrador) */
+export function parsePickCallback(data: unknown): { kind: "rel" | "prf" | "dir"; pending: number; target: number } | null {
   if (typeof data !== "string") return null;
-  const m = /^pick:(rel|prf):(\d{1,12}):(\d{1,12})$/.exec(data);
-  return m ? { kind: m[1] as "rel" | "prf", pending: Number(m[2]), target: Number(m[3]) } : null;
+  const m = /^pick:(rel|prf|dir):(\d{1,12}):(\d{1,12})$/.exec(data);
+  return m ? { kind: m[1] as "rel" | "prf" | "dir", pending: Number(m[2]), target: Number(m[3]) } : null;
 }
+
+export const NEW_CUSTOMER = 99;
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Palavras do nome que servem para procurar (≥ 3 letras, sem «da/de/dos»). */
+export function nameTokens(name: string): string[] {
+  return [...new Set(name.split(/[^\p{L}]+/u).filter((t) => t.length >= 3 && !/^d[aeo]s?$/i.test(t)))].slice(0, 4);
+}
+
+/**
+ * Ordena candidatos do CRM: primeiro os que têm todas as palavras do nome; se houver algum assim, só esses.
+ * Nunca escolhe sozinho: quem decide é o administrador, nos botões.
+ */
+export function rankCustomers<T extends { name: string | null }>(name: string, rows: T[], max = 6): T[] {
+  const toks = nameTokens(name).map(fold);
+  if (!toks.length) return [];
+  const scored = rows.map((r) => ({ r, n: toks.filter((t) => fold(r.name ?? "").includes(t)).length })).filter((x) => x.n > 0);
+  const full = scored.filter((x) => x.n === toks.length);
+  return (full.length ? full : scored.sort((a, b) => b.n - a.n)).slice(0, max).map((x) => x.r);
+}
+
+/** Telefone só com os últimos 3 dígitos à vista (o botão aparece no Telegram de quem escolhe). */
+export const maskPhone = (p: string | null | undefined) => (p ? `…${p.replace(/\D/g, "").slice(-3)}` : "sem telefone");
 
 /** Relato esquecido: 3 h depois do «Eu trato» (ou do último lembrete/«ainda não consegui falar»). */
 export function reportReminderDue(e: { status: string; taken_at: string | null; reminded_at: string | null }, now = new Date()): boolean {

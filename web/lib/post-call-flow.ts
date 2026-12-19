@@ -3,8 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { tgCall } from "./payments.ts";
 import { isTestCustomer, staffChatsFor } from "./customer-notify.ts";
 import { currentOffHours } from "./off-hours.ts";
-import { handleProofForward, handleReportMessage } from "./quote-flow.ts";
-import { parsePickCallback, payReminderDue, pendingReportsText, reportReminderDue } from "./post-call.ts";
+import { handleProofForward, handleReportMessage, logDenied, present } from "./quote-flow.ts";
+import { NEW_CUSTOMER, maskPhone, nameTokens, parsePickCallback, payReminderDue, pendingReportsText, rankCustomers, reportReminderDue } from "./post-call.ts";
+import { structureReport, type Parsed } from "./quote-parse.ts";
+import { luandaDate } from "./production.ts";
+import type { Quote } from "./quotes.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const send = (chat: number, text: string, extra: Record<string, unknown> = {}) =>
@@ -32,7 +35,11 @@ export async function handleLooseMessage(supa: SupabaseClient, m: any): Promise<
   const text = typeof m.text === "string" ? m.text.trim() : "";
   if (!isFile && !isVoice && (!text || text.startsWith("/"))) return false;
   const w = await staff(supa, m.from.id);
-  if (!w) return false;
+  if (!w) {
+    // Fora da lista: não se trata nada; nota de voz ou mensagem de preço fica registada (spec: ignorar e registar).
+    if (isVoice || /pre[çc]o|pr[óo][\s-]?forma|kwanza|\bkz\b/i.test(text)) await logDenied(supa, m.from, isVoice ? "nota de voz" : "mensagem de preço");
+    return false;
+  }
   const chat = m.chat.id as number;
 
   if (isFile) {
@@ -52,6 +59,8 @@ export async function handleLooseMessage(supa: SupabaseClient, m: any): Promise<
 
   const { data: escs } = await supa.from("escalations").select("id, customer_name").eq("status", "em_contacto").eq("taken_chat", chat).order("taken_at", { ascending: false }).limit(8);
   if (!escs?.length) {
+    // Quem dá preço pode relatar sem escalada: «Já falei com a cliente X, combinámos o preço Y».
+    if (w.can_price) return directReport(supa, m, w, isVoice, text);
     if (!isVoice) return false;
     await send(chat, "Não tem nenhum cliente em mãos («Eu trato»). Para relatar uma chamada, carregue primeiro em «Eu trato» na escalada e depois mande a nota de voz.");
     return true;
@@ -67,6 +76,75 @@ export async function handleLooseMessage(supa: SupabaseClient, m: any): Promise<
   return true;
 }
 
+type Candidate = { id: string; name: string | null; phone: string | null };
+type DirectPayload = { said: string; parsed: Parsed; voice: string | null; source: "voz" | "texto"; name: string; candidates: Candidate[] };
+
+/** Procura o cliente no CRM pelo nome dito (aproximada, sem acentos nem maiúsculas). */
+async function findCustomers(supa: SupabaseClient, name: string): Promise<Candidate[]> {
+  const toks = nameTokens(name);
+  if (!toks.length) return [];
+  const { data } = await supa.from("crm_customers").select("id, name, phone").or(toks.map((t) => `name.ilike.%${t}%`).join(",")).limit(40);
+  return rankCustomers(name, (data ?? []) as Candidate[]);
+}
+
+/** Relato directo do administrador (sem escalada): transcreve, arruma e pergunta qual é o cliente. Nada é gravado antes do ✅. */
+async function directReport(supa: SupabaseClient, m: any, w: { chat_id: number; name: string | null }, isVoice: boolean, text: string): Promise<boolean> {
+  const chat = m.chat.id as number;
+  let said = text;
+  const voice: string | null = m.voice?.file_id ?? m.audio?.file_id ?? null;
+  if (isVoice && voice) {
+    await tgCall("sendChatAction", { chat_id: chat, action: "typing" });
+    const { transcribeTelegramVoice } = await import("./quote-parse.ts");
+    const t = await transcribeTelegramVoice(voice);
+    if (!t.ok) { await send(chat, `Não consegui ouvir a nota de voz (${esc(t.error)}). Escreva a mensagem, por exemplo: «Falei com a Maria Santos, 50 regatas a 7 500 Kz cada, quer pró-forma».`); return true; }
+    said = t.text;
+    await send(chat, `🎤 Ouvi: «${esc(said.slice(0, 900))}»`);
+  }
+  const parsed = await structureReport(said, { question: "", customer: null, today: luandaDate() });
+  const name = parsed.customer_hint?.trim();
+  if (!name) {
+    await send(chat, "Não percebi de que cliente se trata. Comece por «Falei com …» e o nome do cliente, ou responda à mensagem da escalada.");
+    return true;
+  }
+  const candidates = await findCustomers(supa, name);
+  const payload: DirectPayload = { said, parsed, voice, source: isVoice ? "voz" : "texto", name, candidates };
+  const { data: p } = await supa.from("tg_pending").insert({ chat_id: chat, kind: "direto", payload }).select("id").single();
+  if (!p) return false;
+  const head = candidates.length === 0 ? `🔎 Não encontrei «${esc(name)}» no CRM. Criar cliente novo?`
+    : candidates.length === 1 ? `🔎 É este o cliente «${esc(name)}»?` : `🔎 Encontrei ${candidates.length} clientes para «${esc(name)}». Qual é?`;
+  await send(chat, head, { reply_markup: { inline_keyboard: [
+    ...candidates.map((c, i) => [{ text: `${c.name ?? "Cliente"} · ${maskPhone(c.phone)}`.slice(0, 60), callback_data: `pick:dir:${p.id}:${i + 1}` }]),
+    [{ text: `➕ Cliente novo «${name}»`.slice(0, 60), callback_data: `pick:dir:${p.id}:${NEW_CUSTOMER}` }],
+    [{ text: "❌ Cancelar", callback_data: `pick:dir:${p.id}:0` }],
+  ] }, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+  return true;
+}
+
+const QUOTE_COLS = ["resultado", "product", "category", "technique", "fabric", "quantity", "unit_kz", "total_kz", "deadline_text", "due_date", "urgent", "next_step", "note", "lost_reason", "items", "discount_kz", "wants_proforma"] as const;
+
+/** Cliente escolhido: cria o rascunho do orçamento e mostra o cartão (Confirmar · Corrigir · Cancelar). */
+async function startDirectQuote(supa: SupabaseClient, chat: number, w: { chat_id: number; name: string | null }, pl: DirectPayload, target: number): Promise<string> {
+  const c = target === NEW_CUSTOMER ? null : pl.candidates[target - 1];
+  if (target !== NEW_CUSTOMER && !c) return "Escolha inválida.";
+  // Orçamento ainda em aberto do mesmo cliente: o novo substitui-o (pró-forma -v2).
+  let revises: number | null = null;
+  if (c) {
+    const or = [`customer_id.eq.${c.id}`, c.phone ? `customer_ref.eq.${c.phone}` : null].filter(Boolean).join(",");
+    const { data: open } = await supa.from("quotes").select("id").or(or).in("status", ["oficial", "enviado"]).order("id", { ascending: false }).limit(1);
+    revises = open?.[0]?.id ?? null;
+  }
+  const fields: Record<string, unknown> = {};
+  for (const k of QUOTE_COLS) if ((pl.parsed as any)[k] !== undefined) fields[k] = (pl.parsed as any)[k];
+  const { data: q, error } = await supa.from("quotes").insert({
+    ...fields, escalation_id: null, customer_id: c?.id ?? null, customer_ref: c?.phone ?? null, customer_name: c?.name ?? pl.name,
+    new_customer: !c, revises_quote_id: revises, source: pl.source, raw_text: pl.said.slice(-6000), voice_file_ids: pl.voice ? [pl.voice] : [],
+    reported_by: `${w.name ?? "Consultor"} (Telegram)`, reported_chat: w.chat_id, ask_field: "|",
+  }).select("*").single();
+  if (error || !q) { await send(chat, "Não consegui criar o orçamento. Tente outra vez."); return "Erro."; }
+  await present(supa, q as Quote, chat);
+  return c ? `Cliente: ${c.name ?? "—"}.` : "Cliente novo (só entra no CRM depois do ✅).";
+}
+
 /** Botão pick:* — trata a mensagem guardada como se tivesse sido enviada em resposta à mensagem certa. */
 export async function handlePickCallback(supa: SupabaseClient, cq: any, portalUrl: string): Promise<string | null> {
   const p = parsePickCallback(cq?.data);
@@ -75,6 +153,12 @@ export async function handlePickCallback(supa: SupabaseClient, cq: any, portalUr
   const { data: row } = await supa.from("tg_pending").delete().eq("id", p.pending).eq("chat_id", cq.from.id).select("payload").maybeSingle();
   if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
   if (!row) return "Já foi tratado.";
+  if (p.kind === "dir") {
+    if (p.target === 0) { await send(chat, "Ok, cancelado. Nada foi gravado."); return "Cancelado."; }
+    const w = await staff(supa, cq.from.id);
+    if (!w?.can_price) { await logDenied(supa, cq.from, "pick:dir"); return "Sem permissão."; }
+    return startDirectQuote(supa, chat, w, row.payload as DirectPayload, p.target);
+  }
   if (p.target === 0) {
     if (p.kind === "rel") await send(chat, "Ok. Para relatar, responda (deslize para a direita) à mensagem da escalada certa com a nota de voz.");
     else await send(chat, "Ok, não registei. Se for de outro cliente, registe o comprovativo no portal (Pagamentos).");

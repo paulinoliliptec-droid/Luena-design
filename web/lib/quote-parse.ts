@@ -1,7 +1,10 @@
 // Relato da chamada: nota de voz → texto (ElevenLabs speech-to-text) → campos do orçamento
 // (Meta Model API, chat completions com json_schema; alternativa Vercel AI Gateway). Se a IA falhar,
 // uma leitura simples apanha preço e quantidade e o bot pergunta o resto: nada fica oficial sem Confirmar.
-import type { Quote, Resultado } from "./quotes.ts";
+import type { Quote, QuoteItem, Resultado } from "./quotes.ts";
+
+/** Campos do relato: colunas do orçamento + o nome do cliente dito (para procurar no CRM). */
+export type Parsed = Partial<Quote> & { customer_hint?: string };
 import { logError, logUsage } from "./observe.ts";
 
 const UNITS: Record<string, number> = {
@@ -48,9 +51,16 @@ export function parseKzSpoken(v: string | number | null | undefined): number | n
 const clean = (v: unknown, max = 300) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
 
 /** Normaliza o JSON da IA (ou de qualquer leitura) para colunas de `quotes`. Campos desconhecidos são descartados. */
-export function normalizeParsed(raw: unknown): Partial<Quote> {
+export function normalizeParsed(raw: unknown): Parsed {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const out: Partial<Quote> = {};
+  const out: Parsed = {};
+  const hint = clean(r.cliente, 120);
+  if (hint) out.customer_hint = hint;
+  if (typeof r.pedir_proforma === "boolean") out.wants_proforma = r.pedir_proforma;
+  const items = normalizeItems(r.itens);
+  if (items.length) out.items = items;
+  const desc = parseKzSpoken(r.desconto as any);
+  if (desc != null && desc > 0) out.discount_kz = desc;
   const res = typeof r.resultado === "string" ? r.resultado.trim().toLowerCase() : "";
   if (res === "ganho" || res === "perdido" || res === "pendente") out.resultado = res as Resultado;
   for (const k of ["product", "category", "technique", "fabric", "deadline_text", "next_step", "note", "lost_reason"] as const) {
@@ -63,17 +73,54 @@ export function normalizeParsed(raw: unknown): Partial<Quote> {
   if (total != null && total > 0) out.total_kz = total;
   const unit = parseKzSpoken(r.unit_kz as any);
   if (unit != null && unit > 0) out.unit_kz = unit;
-  if (out.total_kz == null && out.unit_kz != null && out.quantity) out.total_kz = out.unit_kz * out.quantity;
+  if (out.items?.length) {
+    // Várias linhas: o total é a soma menos o desconto; produto e quantidade resumem as linhas.
+    const sub = out.items.reduce((s, i) => s + i.quantidade * i.preco_unitario_kz, 0);
+    out.total_kz = Math.max(0, sub - Number(out.discount_kz ?? 0));
+    if (!out.product) out.product = out.items.map((i) => i.descricao).join(" + ").slice(0, 300);
+    out.quantity = out.items.reduce((s, i) => s + i.quantidade, 0);
+    if (out.items.length === 1) out.unit_kz = out.items[0].preco_unitario_kz; else delete out.unit_kz;
+    return out;
+  }
+  if (out.total_kz == null && out.unit_kz != null && out.quantity) out.total_kz = Math.max(0, out.unit_kz * out.quantity - Number(out.discount_kz ?? 0));
   if (out.unit_kz == null && out.total_kz != null && out.quantity) out.unit_kz = Math.round(out.total_kz / out.quantity);
   if (typeof r.urgent === "boolean") out.urgent = r.urgent;
   if (typeof r.due_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.due_date)) out.due_date = r.due_date;
   return out;
 }
 
+/** Linhas vindas da IA: só ficam as que têm descrição, quantidade e preço por unidade. */
+export function normalizeItems(raw: unknown): QuoteItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: QuoteItem[] = [];
+  for (const it of raw.slice(0, 20)) {
+    const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+    const descricao = clean(o.descricao, 200);
+    const quantidade = parseKzSpoken(o.quantidade as any);
+    const preco = parseKzSpoken(o.preco_unitario_kz as any);
+    if (descricao && quantidade && quantidade > 0 && quantidade < 1_000_000 && preco != null && preco > 0) out.push({ descricao, quantidade, preco_unitario_kz: preco });
+  }
+  return out;
+}
+
 /** Leitura simples sem IA: «30 camisolas … 360 mil … ganho». Só o que é claro. */
-export function heuristicParse(text: string): Partial<Quote> {
+export function heuristicParse(text: string): Parsed {
   const t = text.toLowerCase();
   const out: Record<string, unknown> = {};
+  // «Falei com a Maria Santos», «combinei com o Sr. João Pedro»: nome com maiúsculas a seguir.
+  const who = /(?:[Ff]alei|[Ff]al[áa]mos|[Cc]ombinei|[Cc]ombin[áa]mos|[Ll]iguei|[Ee]stive)\s+(?:com|para)\s+(?:[ao]\s+|(?:a\s+)?(?:sr\.?|sra\.?|dona|senhora|senhor)\s+)?((?:[A-ZÀ-Ú][a-zà-ú]+)(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ú][a-zà-ú]+){0,3})/.exec(text);
+  if (who) out.cliente = who[1];
+  if (/pr[óo][\s-]?forma/.test(t)) out.pedir_proforma = true;
+  // «50 regatas a 7 500 kwanzas cada»: quantidade, produto e preço por unidade.
+  const each = /(\d{1,6})\s+([a-zà-ú][a-zà-ú\s-]{2,40}?)\s+(?:a|por)\s+(\d{1,3}(?:[.\s]\d{3})+|\d+(?:,\d+)?)\s*(mil)?\s*(?:kz|kwanzas?)?\s*(?:cada|por\s+unidade|a\s+unidade|\/\s*un)/.exec(t);
+  if (each) {
+    out.quantity = each[1];
+    out.product = each[2].trim();
+    out.unit_kz = `${each[3]}${each[4] ? " mil" : ""}`;
+    const n = normalizeParsed(out);
+    if (out.pedir_proforma && !n.resultado) n.resultado = "pendente";
+    return n;
+  }
   if (/\b(perdid[oa]|não quer|nao quer|desistiu|recusou)\b/.test(t)) out.resultado = "perdido";
   else if (/\b(ganh[oa]|fechad[oa]|aceitou|vai pagar|paga amanhã|confirmou)\b/.test(t)) out.resultado = "ganho";
   else if (/\b(pendente|vai pensar|ainda vai|aguarda)\b/.test(t)) out.resultado = "pendente";
@@ -81,7 +128,9 @@ export function heuristicParse(text: string): Partial<Quote> {
   if (money) out.total_kz = `${money[1]} ${money[2]}`;
   const qty = /(\d{1,6})\s+(?!mil\b|milh|kz\b|kwanza)([a-zà-ú]{3,})/.exec(t);
   if (qty) out.quantity = qty[1];
-  return normalizeParsed(out);
+  const n = normalizeParsed(out);
+  if (out.pedir_proforma && !n.resultado) n.resultado = "pendente";
+  return n;
 }
 
 /** Descarrega a nota de voz do Telegram e transcreve-a (ElevenLabs speech-to-text, modelo scribe_v2). */
@@ -118,6 +167,11 @@ const SCHEMA = {
     quantity: { type: ["integer", "null"] }, unit_kz: { type: ["number", "null"] }, total_kz: { type: ["number", "null"] },
     deadline_text: { type: ["string", "null"] }, due_date: { type: ["string", "null"] }, urgent: { type: ["boolean", "null"] },
     next_step: { type: ["string", "null"] }, note: { type: ["string", "null"] }, lost_reason: { type: ["string", "null"] },
+    cliente: { type: ["string", "null"] },
+    itens: { type: ["array", "null"], items: { type: "object", properties: {
+      descricao: { type: "string" }, quantidade: { type: "integer" }, preco_unitario_kz: { type: "number" } },
+      required: ["descricao", "quantidade", "preco_unitario_kz"], additionalProperties: false } },
+    desconto: { type: ["number", "null"] }, pedir_proforma: { type: ["boolean", "null"] },
   },
   required: ["resultado", "product", "quantity", "total_kz"],
   additionalProperties: false,
@@ -130,7 +184,7 @@ function llm(): { url: string; key: string; model: string; name: string } | null
 }
 
 /** Texto do consultor → campos. IA primeiro; se falhar, leitura simples. Nunca inventa preço. */
-export async function structureReport(text: string, ctx: { question: string; customer: string | null; today: string }): Promise<Partial<Quote>> {
+export async function structureReport(text: string, ctx: { question: string; customer: string | null; today: string }): Promise<Parsed> {
   const p = llm();
   if (p) {
     try {
@@ -148,6 +202,10 @@ export async function structureReport(text: string, ctx: { question: string; cus
               "technique: sublimação, estampagem, bordado, serigrafia, DTF, etc. fabric: tecido (ex. malha fria, dry-fit). category: tipo de peça.",
               "deadline_text = prazo como foi dito; due_date = data ISO se der para saber (hoje é " + ctx.today + "). urgent = true se houver urgência.",
               "lost_reason só se perdido. note = outros pormenores úteis, curto. Português de Angola/Portugal.",
+              "cliente = nome do cliente tal como foi dito (ex. «Maria Santos»), senão null.",
+              "itens = uma linha por peça com preço por unidade dito (descricao, quantidade, preco_unitario_kz); se só houver um preço total, itens = null.",
+              "desconto = valor do desconto em Kz se foi dito; pedir_proforma = true se o cliente pediu pró-forma/proforma.",
+              "Se o cliente pediu pró-forma e o resultado não foi dito, resultado = pendente.",
             ].join("\n") },
             { role: "user", content: `Pedido original do cliente: ${ctx.question.slice(0, 600)}\nCliente: ${ctx.customer ?? "—"}\n\nRelato do consultor:\n${text.slice(0, 4000)}` },
           ],
@@ -159,6 +217,10 @@ export async function structureReport(text: string, ctx: { question: string; cus
       const content = j?.choices?.[0]?.message?.content;
       if (r.ok && typeof content === "string") {
         const parsed = normalizeParsed(JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, "")));
+        // A leitura simples completa o que a IA deixou em branco (nome, pró-forma), nunca preços.
+        const h = heuristicParse(text);
+        if (!parsed.customer_hint && h.customer_hint) parsed.customer_hint = h.customer_hint;
+        if (parsed.wants_proforma == null && h.wants_proforma) parsed.wants_proforma = true;
         // Rede de segurança: um preço que não aparece no texto como número não fica.
         if (parsed.total_kz != null && !/\d|mil|milh|cento|cem|duzent|trezent|quatrocent|quinhent|seiscent|setecent|oitocent|novecent/i.test(text)) delete parsed.total_kz;
         return parsed;

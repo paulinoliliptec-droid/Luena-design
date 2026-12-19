@@ -4,7 +4,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { registerProof, tgCall } from "./payments.ts";
 import { staffChatsFor } from "./customer-notify.ts";
 import { structureReport, parseKzSpoken } from "./quote-parse.ts";
-import { acceptQuoteRecord, applyLost, applyOfficial } from "./quote-apply.ts";
+import { acceptQuoteRecord, applyLost, applyOfficial, siteOrigin } from "./quote-apply.ts";
+import { issueProforma } from "./proforma.ts";
 import { luandaDate } from "./production.ts";
 import {
   ELISIO_CHAT, HIGH_VALUE_KZ, approvalAudience, approvalKeyboard, confirmKeyboard, missingFields, nextQuestion, officialDecision,
@@ -19,6 +20,12 @@ async function who(supa: SupabaseClient, chat: number): Promise<Who | null> {
   return data && data.status === "approved" ? (data as Who) : null;
 }
 const actorName = (w: Who) => `${w.name ?? "Consultor"} (Telegram)`;
+
+/** Quem não tem permissão: recusa e fica registado (auditoria). */
+export async function logDenied(supa: SupabaseClient, from: any, what: string): Promise<void> {
+  await supa.from("audit_logs").insert({ actor: `telegram:${from?.id ?? "?"}`, action: "pricing.denied", target: what.slice(0, 120),
+    details: { username: from?.username ?? null, name: [from?.first_name, from?.last_name].filter(Boolean).join(" ") || null } });
+}
 const send = (chat: number, text: string, extra: Record<string, unknown> = {}) =>
   tgCall("sendMessage", { chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true, ...extra });
 
@@ -57,11 +64,13 @@ export function mergeQuote(old: Partial<Quote>, add: Partial<Quote>): Partial<Qu
   if (add.total_kz != null && add.unit_kz == null && out.quantity) out.unit_kz = Math.round(Number(out.total_kz) / out.quantity);
   if (add.quantity && add.total_kz == null && out.unit_kz != null && old.total_kz == null) out.total_kz = out.unit_kz * add.quantity;
   if (add.quantity && out.total_kz != null && add.total_kz == null) out.unit_kz = Math.round(Number(out.total_kz) / add.quantity);
+  // Novo total sem linhas novas: as linhas antigas deixam de bater certo com o total.
+  if (add.total_kz != null && !add.items?.length && old.items?.length) out.items = [];
   return out;
 }
 
 /** Mostra a próxima pergunta ou o resumo final com Confirmar/Corrigir. */
-async function present(supa: SupabaseClient, q: Quote, chat: number) {
+export async function present(supa: SupabaseClient, q: Quote, chat: number) {
   const { skipped } = parseAsk(q.ask_field);
   const next = nextQuestion(q, q.source === "perguntas" ? skipped : ["deadline_text", "next_step"]);
   if (next) {
@@ -110,7 +119,7 @@ export async function handleReportMessage(supa: SupabaseClient, m: any): Promise
   if (!target || (!hasVoice && !text) || typeof m?.from?.id !== "number") return false;
   const chat = m.chat.id as number;
   const w = await who(supa, m.from.id);
-  if (!w || (!w.notify_handoff && !w.can_price)) { await send(chat, "Sem permissão para relatar chamadas."); return true; }
+  if (!w || (!w.notify_handoff && !w.can_price)) { await logDenied(supa, m.from, "relato"); await send(chat, "Sem permissão para relatar chamadas."); return true; }
 
   let q: Quote | null;
   if (target.kind === "escalation") {
@@ -160,13 +169,15 @@ export async function handleReportMessage(supa: SupabaseClient, m: any): Promise
   const { data: e } = q.escalation_id ? await supa.from("escalations").select("question").eq("id", q.escalation_id).maybeSingle() : { data: null };
   const parsed = await structureReport(said, { question: e?.question ?? "", customer: q.customer_name, today: luandaDate() });
   const merged = mergeQuote(q, parsed);
-  const { data } = await supa.from("quotes").update({ ...pick(merged), raw_text: appendRaw(q.raw_text, said), source: q.source ?? (hasVoice ? "voz" : "texto") })
+  const voiceId: string | undefined = m.voice?.file_id ?? m.audio?.file_id;
+  const { data } = await supa.from("quotes").update({ ...pick(merged), raw_text: appendRaw(q.raw_text, said), source: q.source ?? (hasVoice ? "voz" : "texto"),
+    ...(voiceId ? { voice_file_ids: [...(q.voice_file_ids ?? []), voiceId] } : {}) })
     .eq("id", q.id).eq("status", "rascunho").select("*").single();
   await present(supa, (data ?? merged) as Quote, chat);
   return true;
 }
 
-const COLS = ["resultado", "product", "category", "technique", "fabric", "quantity", "unit_kz", "total_kz", "deadline_text", "due_date", "urgent", "next_step", "note", "lost_reason"] as const;
+const COLS = ["resultado", "product", "category", "technique", "fabric", "quantity", "unit_kz", "total_kz", "deadline_text", "due_date", "urgent", "next_step", "note", "lost_reason", "items", "discount_kz", "wants_proforma"] as const;
 function pick(q: Partial<Quote>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of COLS) if ((q as any)[k] !== undefined) out[k] = (q as any)[k];
@@ -178,7 +189,7 @@ const appendRaw = (old: string | null, add: string) => (old ? `${old}\n---\n${ad
 export async function handleQuoteCallback(supa: SupabaseClient, cq: any, p: { action: string; id: number; value?: string }): Promise<string> {
   const chat = cq?.message?.chat?.id as number;
   const w = await who(supa, cq.from.id);
-  if (!w || (!w.notify_handoff && !w.can_price)) return "Sem permissão.";
+  if (!w || (!w.notify_handoff && !w.can_price)) { await logDenied(supa, cq.from, `quo:${p.action}:${p.id}`); return "Sem permissão."; }
 
   if (p.action === "ask") {
     const r = await draftForEscalation(supa, p.id, w, "perguntas");
@@ -206,6 +217,25 @@ export async function handleQuoteCallback(supa: SupabaseClient, cq: any, p: { ac
     return "Envie a correcção.";
   }
   if (p.action === "ok") return confirmQuote(supa, q, w, cq);
+  if (p.action === "can") {
+    if (q.status !== "rascunho") return `Já está «${q.status}».`;
+    if (q.reported_chat && q.reported_chat !== w.chat_id && !w.can_price) return `Está com ${q.reported_by ?? "outro consultor"}.`;
+    const { data } = await supa.from("quotes").update({ status: "cancelado", ask_field: null }).eq("id", q.id).eq("status", "rascunho").select("id").maybeSingle();
+    if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    if (!data) return "Já foi tratado.";
+    await supa.from("audit_logs").insert({ actor: actorName(w), action: "quote.cancelled", target: `quote:${q.id}`, details: { escalation: q.escalation_id } });
+    await send(chat, `❌ Orçamento #${q.id} cancelado. Nada foi gravado no CRM nem enviado ao cliente.`);
+    return "Cancelado.";
+  }
+  if (p.action === "pf") {
+    if (!w.can_price && q.reported_chat !== w.chat_id) return "Só quem relatou ou quem dá preço pode pedir a pró-forma.";
+    if (!["oficial", "enviado", "aceite"].includes(q.status)) return `O preço ainda não é oficial («${q.status}»).`;
+    if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    if (!q.wants_proforma) await supa.from("quotes").update({ wants_proforma: true }).eq("id", q.id);
+    const r = await issueProforma(supa, { ...q, wants_proforma: true }, actorName(w), siteOrigin());
+    if (!r.ok) await send(chat, `⚠️ Pró-forma do Orçamento #${q.id} não emitida: ${r.error.replace(/</g, "&lt;")}.`);
+    return r.ok ? `Pró-forma ${r.number}${r.reused ? " (já existia)" : ""}.` : "Não emitida.";
+  }
   if (p.action === "pwt") {
     await supa.from("quotes").update({ pay_reminded_at: new Date().toISOString() }).eq("id", q.id);
     if (cq.message) await tgCall("editMessageReplyMarkup", { chat_id: chat, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
@@ -267,14 +297,14 @@ export async function approveQuote(supa: SupabaseClient, id: number, w: Who, adj
   if (q.status !== "por_aprovar" && !(adjustedTotal != null && q.status === "rascunho")) return q.approved_by ? `Já decidido por ${q.approved_by}.` : `Já está «${q.status}».`;
   const actor = actorName(w);
   const patch: Record<string, unknown> = { status: "oficial", approved_by: actor, approved_at: new Date().toISOString() };
-  if (adjustedTotal != null) Object.assign(patch, { total_kz: adjustedTotal, unit_kz: q.quantity ? Math.round(adjustedTotal / q.quantity) : q.unit_kz });
+  if (adjustedTotal != null) Object.assign(patch, { total_kz: adjustedTotal, unit_kz: q.quantity ? Math.round(adjustedTotal / q.quantity) : q.unit_kz, items: [], discount_kz: 0 });
   const { data } = await supa.from("quotes").update(patch).eq("id", id).eq("status", q.status).select("*").maybeSingle();
   if (!data) return "Já decidido por outra pessoa.";
   for (const m of q.tg_messages ?? []) {
     await tgCall("editMessageReplyMarkup", { chat_id: m.chat_id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } });
     await tgCall("sendMessage", { chat_id: m.chat_id, parse_mode: "HTML", text: `✅ Orçamento #${id} aprovado por <b>${actor.replace(/</g, "&lt;")}</b>.`, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   }
-  await applyOfficial(supa, data as Quote, actor);
+  await applyOfficial(supa, data as Quote, actor, adjustedTotal != null ? Number(q.total_kz ?? 0) : undefined);
   return adjustedTotal != null ? `Preço ajustado e aprovado: Orçamento #${id}.` : "Aprovado.";
 }
 

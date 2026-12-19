@@ -8,6 +8,7 @@ import { sendTemplate, waUserId, type WaResult } from "./whatsapp.ts";
 import { logError } from "./observe.ts";
 import { newOrderCode, trackingUrl } from "./orders.ts";
 import { luandaDate } from "./production.ts";
+import { issueProforma } from "./proforma.ts";
 import { acceptDecision, ddmmyyyy, quoteNotifyMode, quoteParams, quoteSendBlock, quoteSummary, validUntil, type Quote } from "./quotes.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -19,11 +20,32 @@ export function quoteNote(q: Pick<Quote, "id" | "resultado" | "product" | "quant
     q.deadline_text ? `prazo ${q.deadline_text}` : null, q.resultado ? `(${q.resultado})` : null, q.next_step ? `— ${q.next_step}` : null].filter(Boolean).join(", ").replace(", (", " (").replace(", —", " —");
 }
 
+export const siteOrigin = () => (process.env.PUBLIC_SITE_URL ?? "https://luena-design.vercel.app").replace(/\/+$/, "");
+
 async function customerIdFor(supa: SupabaseClient, q: Quote): Promise<string | null> {
   if (q.customer_id) return q.customer_id;
-  if (!q.customer_ref) return null;
-  const { data } = await supa.from("crm_customers").select("id").eq("phone", q.customer_ref).maybeSingle();
+  if (q.customer_ref) {
+    const { data } = await supa.from("crm_customers").select("id").eq("phone", q.customer_ref).maybeSingle();
+    if (data?.id) return data.id;
+  }
+  return null;
+}
+
+/** Cliente novo escolhido no Telegram: só entra no CRM depois do ✅ (antes disso nada muda no CRM). */
+async function createCustomerIfNew(supa: SupabaseClient, q: Quote, actor: string): Promise<string | null> {
+  if (!q.new_customer || !q.customer_name) return null;
+  const phone = q.customer_ref && /^\+?\d{9,15}$/.test(q.customer_ref) ? q.customer_ref : null;
+  const { data } = await supa.from("crm_customers").insert({ name: q.customer_name.slice(0, 200), phone, source: "manual", notes: `Criado no Telegram por ${actor} (Orçamento #${q.id}).` }).select("id").single();
   return data?.id ?? null;
+}
+
+/** Histórico de cada preço validado: quem, quando, transcrição, áudio original e preço anterior. */
+export async function recordPriceHistory(supa: SupabaseClient, q: Quote, actor: string, action: string, old: { total: number | null; items: unknown } | null): Promise<void> {
+  await supa.from("quote_price_history").insert({
+    quote_id: q.id, action, actor: actor.slice(0, 120), old_total_kz: old?.total ?? null, new_total_kz: q.total_kz,
+    old_items: old?.items ?? null, new_items: q.items ?? [], discount_kz: q.discount_kz ?? 0,
+    transcript: q.raw_text, voice_file_ids: q.voice_file_ids ?? [], revises_quote_id: q.revises_quote_id ?? null,
+  });
 }
 
 /** Negócio no CRM (cria ou actualiza) com o valor e o estado. */
@@ -41,8 +63,15 @@ async function tellReporter(q: Quote, text: string) {
 }
 
 /** Preço oficial: validade, CRM, escalada fechada com a nota, auditoria e (se ligado) proposta ao cliente. */
-export async function applyOfficial(supa: SupabaseClient, q: Quote, actor: string): Promise<Quote> {
-  const customerId = await customerIdFor(supa, q);
+export async function applyOfficial(supa: SupabaseClient, q: Quote, actor: string, prevTotal?: number | null): Promise<Quote> {
+  const customerId = (await customerIdFor(supa, q)) ?? (await createCustomerIfNew(supa, q, actor));
+  // Revisão: o orçamento anterior do mesmo cliente deixa de valer (a pró-forma dele passa a «substituída»).
+  let old: { total: number | null; items: unknown } | null = prevTotal != null ? { total: prevTotal, items: q.items ?? [] } : null;
+  if (q.revises_quote_id) {
+    const { data: prev } = await supa.from("quotes").update({ status: "expirado", lost_reason: `Substituído pelo Orçamento #${q.id}` })
+      .eq("id", q.revises_quote_id).in("status", ["oficial", "enviado"]).select("total_kz, items").maybeSingle();
+    if (prev && !old) old = { total: prev.total_kz, items: prev.items };
+  }
   const valid = q.valid_until ?? validUntil(new Date());
   const dealId = await upsertDeal(supa, { ...q, valid_until: valid }, customerId, "proposta");
   const { data } = await supa.from("quotes").update({ valid_until: valid, customer_id: customerId, deal_id: dealId }).eq("id", q.id).select("*").single();
@@ -53,12 +82,23 @@ export async function applyOfficial(supa: SupabaseClient, q: Quote, actor: strin
     await supa.from("crm_customers").update({ stage: "proposta", last_contact_at: new Date().toISOString() }).eq("id", customerId).in("stage", ["novo", "qualificado"]);
   }
   if (fresh.escalation_id) await updateEscalation(supa, fresh.escalation_id, "done", actor, note);
-  await supa.from("audit_logs").insert({ actor, action: "quote.official", target: `quote:${q.id}`, details: { total_kz: fresh.total_kz, quantity: fresh.quantity, escalation: fresh.escalation_id } });
+  await supa.from("audit_logs").insert({ actor, action: "quote.official", target: `quote:${q.id}`, details: { total_kz: fresh.total_kz, quantity: fresh.quantity, escalation: fresh.escalation_id, old_total_kz: old?.total ?? null } });
+  await recordPriceHistory(supa, fresh, actor, prevTotal != null ? "ajustado_e_validado" : "validado", old);
+  // Pró-forma pedida: substitui a proposta automática (leva o mesmo preço e o PDF).
+  if (fresh.wants_proforma) {
+    const pf = await issueProforma(supa, fresh, actor, siteOrigin());
+    await tellReporter(fresh, pf.ok
+      ? `✅ <b>Orçamento #${q.id} oficial</b> (${esc(actor)}).\n${esc(note)}\nPró-forma <b>${esc(pf.number)}</b> emitida${pf.reused ? " (já existia)" : ""}.`
+      : `✅ <b>Orçamento #${q.id} oficial</b> (${esc(actor)}).\n${esc(note)}\n⚠️ Pró-forma não emitida: ${esc(pf.error)}.`);
+    return fresh;
+  }
   const wa = await sendQuoteToCustomer(supa, fresh);
   const waLine = wa.ok ? "📲 Proposta enviada ao cliente no WhatsApp." : wa.skipped === "modelo_inactivo" || wa.skipped === "desligado"
     ? "ℹ️ Proposta automática ainda desligada (modelo à espera da Meta): o agente usa este preço quando o cliente voltar a escrever."
     : `⚠️ Proposta não enviada: ${esc(wa.skipped ?? wa.error ?? "erro")}.`;
   await tellReporter(fresh, `✅ <b>Orçamento #${q.id} oficial</b> (${esc(actor)}).\n${esc(note)}\n${waLine}`);
+  if (fresh.reported_chat) await tgCall("sendMessage", { chat_id: fresh.reported_chat, text: `Orçamento #${q.id}: se o cliente pedir pró-forma, carregue aqui.`,
+    reply_markup: { inline_keyboard: [[{ text: "📄 Emitir pró-forma", callback_data: `quo:pf:${q.id}` }]] } });
   if (!wa.ok && fresh.reported_chat) {
     // Sem proposta automática: mensagem pronta para o consultor reencaminhar; o cliente aceita com um toque.
     await tellReporter(fresh, "📤 <b>Reencaminhe a mensagem seguinte ao cliente</b> (toque nela → Reencaminhar, ou copie e cole no WhatsApp). Com um toque no link, o cliente aceita e o agente trata do pagamento.");

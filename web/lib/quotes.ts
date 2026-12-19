@@ -2,8 +2,9 @@
 // Regras puras: campos em falta, quem torna o preço oficial, transições, validade, perguntas guiadas e botões.
 // Desenho: docs/superpowers/specs/2026-12-16-relato-chamada-design.md
 import { kzFmt } from "./payments.ts";
+import { kzDuasFormas } from "./kz-extenso.ts";
 
-export type QuoteStatus = "rascunho" | "por_aprovar" | "oficial" | "enviado" | "aceite" | "recusado" | "expirado" | "perdido";
+export type QuoteStatus = "rascunho" | "por_aprovar" | "oficial" | "enviado" | "aceite" | "recusado" | "expirado" | "perdido" | "cancelado";
 export type Resultado = "ganho" | "perdido" | "pendente";
 
 export type Quote = {
@@ -15,7 +16,25 @@ export type Quote = {
   source: "voz" | "texto" | "perguntas" | null; ask_field: string | null; reported_by: string | null; reported_chat: number | null;
   approved_by: string | null; approved_at: string | null; valid_until: string | null; sent_at: string | null; wa_result: unknown; consultant_requested_at?: string | null; consultant_escalation_id?: number | null;
   accepted_at: string | null; tg_messages: { chat_id: number; message_id: number }[]; created_at: string; updated_at: string;
+  items?: QuoteItem[]; discount_kz?: number | null; wants_proforma?: boolean; voice_file_ids?: string[]; new_customer?: boolean;
+  revises_quote_id?: number | null;
 };
+
+/** Linha do orçamento (várias peças no mesmo pedido). */
+export type QuoteItem = { descricao: string; quantidade: number; preco_unitario_kz: number };
+
+/** Soma das linhas (sem desconto). */
+export const itemsSubtotal = (items: QuoteItem[] | null | undefined) =>
+  (items ?? []).reduce((s, i) => s + Number(i.quantidade) * Number(i.preco_unitario_kz), 0);
+
+/** Linhas para documentos: as do orçamento ou, sem elas, uma linha com produto/quantidade/preço. */
+export function quoteLines(q: Pick<Quote, "product" | "quantity" | "unit_kz" | "total_kz"> & { items?: QuoteItem[] | null; discount_kz?: number | null }): QuoteItem[] {
+  if (q.items?.length) return q.items;
+  const qty = q.quantity ?? 1;
+  const total = Number(q.total_kz ?? 0) + Number(q.discount_kz ?? 0);
+  const unit = q.unit_kz != null && Number(q.unit_kz) * qty === total ? Number(q.unit_kz) : total / qty;
+  return [{ descricao: q.product ?? "Pedido", quantidade: qty, preco_unitario_kz: unit }];
+}
 
 export const QUOTE_VALID_DAYS = 7;
 export const HIGH_VALUE_KZ = 1_000_000;
@@ -50,11 +69,11 @@ export function approvalAudience(total: number | null, recipients: { chat_id: nu
 }
 
 const TRANSITIONS: Record<QuoteStatus, QuoteStatus[]> = {
-  rascunho: ["por_aprovar", "oficial", "perdido"],
+  rascunho: ["por_aprovar", "oficial", "perdido", "cancelado"],
   por_aprovar: ["oficial", "rascunho"],
   oficial: ["enviado", "aceite", "recusado", "expirado"],
   enviado: ["aceite", "recusado", "expirado"],
-  aceite: [], recusado: [], expirado: [], perdido: [],
+  aceite: [], recusado: [], expirado: [], perdido: [], cancelado: [],
 };
 export const canTransition = (from: QuoteStatus, to: QuoteStatus) => TRANSITIONS[from]?.includes(to) ?? false;
 
@@ -102,8 +121,13 @@ export function quoteSummary(q: Partial<Quote> & { id: number }): string {
     `Resultado: ${res}`,
     q.product ? `Produto: <b>${esc(q.product)}</b>` : null,
     q.technique || q.fabric ? `Técnica/tecido: ${esc([q.technique, q.fabric].filter(Boolean).join(" · "))}` : null,
-    q.quantity ? `Quantidade: <b>${q.quantity}</b>` : null,
-    q.total_kz != null ? `Preço total: <b>${kzFmt(q.total_kz)}</b>${q.unit_kz != null ? ` (${kzFmt(q.unit_kz)}/un.)` : ""}` : null,
+    q.quantity && !q.items?.length ? `Quantidade: <b>${q.quantity}</b>` : null,
+    ...(q.items?.length ? q.items.map((i) => `• ${esc(i.descricao)}: <b>${i.quantidade}</b> × ${kzDuasFormas(i.preco_unitario_kz)}`) : []),
+    q.discount_kz ? `Desconto: ${kzDuasFormas(Number(q.discount_kz))}` : null,
+    q.unit_kz != null && !q.items?.length ? `Preço por unidade: <b>${kzDuasFormas(Number(q.unit_kz))}</b>` : null,
+    q.total_kz != null ? `Preço total: <b>${kzDuasFormas(Number(q.total_kz))}</b>` : null,
+    q.wants_proforma ? "📄 Pediu pró-forma: sai depois do ✅" : null,
+    q.revises_quote_id ? `Substitui o Orçamento #${q.revises_quote_id}` : null,
     q.deadline_text ? `Prazo: ${esc(q.deadline_text)}${q.urgent ? " (urgente)" : ""}` : null,
     q.next_step ? `Próximo passo: ${esc(q.next_step)}` : null,
     q.note ? `Nota: ${esc(q.note.slice(0, 400))}` : null,
@@ -112,15 +136,16 @@ export function quoteSummary(q: Partial<Quote> & { id: number }): string {
   ].filter(Boolean).join("\n");
 }
 
-export type QuoteAction = "ok" | "fix" | "ask" | "apr" | "adj" | "res" | "skip" | "pwt";
+export type QuoteAction = "ok" | "fix" | "ask" | "apr" | "adj" | "res" | "skip" | "pwt" | "can" | "pf";
 export function parseQuoteCallback(data: unknown): { action: QuoteAction; id: number; value?: string } | null {
   if (typeof data !== "string") return null;
-  const m = /^quo:(ok|fix|ask|apr|adj|res|skip|pwt):(\d{1,12})(?::([a-z_]{1,20}))?$/.exec(data);
+  const m = /^quo:(ok|fix|ask|apr|adj|res|skip|pwt|can|pf):(\d{1,12})(?::([a-z_]{1,20}))?$/.exec(data);
   if (!m) return null;
   return m[3] ? { action: m[1] as QuoteAction, id: Number(m[2]), value: m[3] } : { action: m[1] as QuoteAction, id: Number(m[2]) };
 }
 
-export const confirmKeyboard = (id: number) => ({ inline_keyboard: [[{ text: "✅ Confirmar", callback_data: `quo:ok:${id}` }, { text: "✏️ Corrigir", callback_data: `quo:fix:${id}` }]] });
+export const confirmKeyboard = (id: number) => ({ inline_keyboard: [[
+  { text: "✅ Confirmar", callback_data: `quo:ok:${id}` }, { text: "✏️ Corrigir", callback_data: `quo:fix:${id}` }, { text: "❌ Cancelar", callback_data: `quo:can:${id}` }]] });
 export const approvalKeyboard = (id: number) => ({ inline_keyboard: [[{ text: "✅ Aprovar preço", callback_data: `quo:apr:${id}` }, { text: "✏️ Ajustar", callback_data: `quo:adj:${id}` }]] });
 
 /** Escalada: só se relata depois de «Eu trato». */
